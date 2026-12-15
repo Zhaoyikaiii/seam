@@ -10,5 +10,13 @@
   "frontendDist": "frontend/dist",
   "out": "bin/desktop-panel",
   "devUrl": "http://127.0.0.1:5184",
-  "devCommand": "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5184 --strictPort"
+  "devCommand": "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5184 --strictPort",
+  "macos": {
+    "infoPlist": {
+      "LSUIElement": true,
+      "CFBundleDevelopmentRegion": "en",
+      "CFBundleLocalizations": ["en", "zh-CN"],
+      "NSLocalNetworkUsageDescription": "Deskflow Go discovers and connects to your other computers on the local network."
+    }
+  }
 }

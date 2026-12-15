@@ -1,6 +1,60 @@
 # Deskflow Go
 
+<p>
+  <a href="https://github.com/Zhaoyikaiii/deskflow-go/releases/latest"><img src="https://img.shields.io/github/v/release/Zhaoyikaiii/deskflow-go?style=flat-square&color=e11d48" alt="Latest Release" /></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-18181b?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Go-0%20CGO-18181b?style=flat-square" alt="Go 0 CGO" />
+</p>
+
 A cross-platform peripheral routing and sharing tool built with Go, React, and MyGo. It provides a unified keyboard-first command palette for sharing pointers, keyboards, and system audio across Windows, macOS, and Linux (X11) devices on your local network.
+
+## Install
+
+Deskflow Go is an open-source, community-signed desktop app (ad-hoc signed on macOS by default, with GitHub Build Provenance attestations and `SHA256SUMS.txt` on every release). Using the one-line installer or Homebrew clears quarantine flags automatically and verifies SHA-256 checksums.
+
+### macOS (Apple Silicon)
+
+**One-line install** (downloads latest release, verifies SHA-256, installs to `/Applications/Deskflow Go.app`, verifies code signature, and clears quarantine):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zhaoyikaiii/deskflow-go/master/scripts/install.sh | sh
+```
+
+**Or via Homebrew:**
+
+```sh
+brew tap Zhaoyikaiii/deskflow-go https://github.com/Zhaoyikaiii/deskflow-go
+brew install --cask --no-quarantine deskflow-go
+```
+
+*(On first launch, grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** so Deskflow Go can capture and forward pointer/keyboard events.)*
+
+### Windows (x64)
+
+**One-line PowerShell install** (downloads latest release, verifies SHA-256, installs to `%LOCALAPPDATA%\Programs\Deskflow Go`, unblocks the binary, and creates a Start Menu shortcut):
+
+```powershell
+irm https://raw.githubusercontent.com/Zhaoyikaiii/deskflow-go/master/scripts/install.ps1 | iex
+```
+
+*(Uses the system Microsoft Edge WebView2 Runtime, pre-installed on Windows 11.)*
+
+<details>
+<summary>Manual ZIP download &amp; provenance verification</summary>
+
+Download from [GitHub Releases](https://github.com/Zhaoyikaiii/deskflow-go/releases/latest):
+
+- **macOS**: Unzip `DeskflowGo-*-macOS-arm64.zip`, move `Deskflow Go.app` to `/Applications`, and run once:
+  ```sh
+  xattr -dr com.apple.quarantine "/Applications/Deskflow Go.app"
+  ```
+- **Windows**: Unzip `DeskflowGo-*-Windows-x64.zip` and run `Deskflow Go.exe`. On first launch, click **More info → Run anyway** in Windows SmartScreen.
+- **Verify build provenance** (signed via GitHub Actions Sigstore attestation):
+  ```sh
+  gh attestation verify DeskflowGo-*-macOS-arm64.zip --repo Zhaoyikaiii/deskflow-go
+  ```
+
+</details>
 
 ## Features
 
@@ -27,10 +81,10 @@ A cross-platform peripheral routing and sharing tool built with Go, React, and M
 - Reorder and pin custom commands to control their exact order in the command palette, with a live **Which-Key HUD** showing available follow-up keys during Leader mode.
 - **`Ctrl + Alt + F12`** / **`⌘ + ⌥ + F12`** always reclaims full local control immediately.
 
-### Saved Screen Positions & Live Command Palette Preview
-- Arrange screens by dragging in the **Layout** tab and save common relative positions (e.g., remote on the right, left, or below).
-- Switching layouts syncs across connected peers live (`MLAY`) without disconnecting.
-- Selecting any saved layout in the command palette displays a live split-pane topology preview before switching with **`Enter`**.
+### Proportional Screen Layout & Live Preview
+- Arrange displays proportionally to their real resolutions (e.g. 4K next to 2K or 1080p) by dragging smoothly along edges with magnetic Top / Center / Bottom alignment guides in the **Layout** tab.
+- Edge crossing only triggers along the actual touching edge segment with 1:1 coordinate mapping, and layout updates sync live across connected peers (`MLAY`).
+- Selecting any saved layout in the command palette displays a proportional split-pane topology preview with highlighted crossing edges before switching with **`Enter`**.
 
 ## Shortcuts
 
