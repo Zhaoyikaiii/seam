@@ -111,6 +111,8 @@ type Node struct {
 	captureCancel context.CancelFunc
 	captureActive bool
 	captureMuted  bool
+	macStreamCancel context.CancelFunc
+	macMuted      bool
 	renderCancel  context.CancelFunc
 	renderActive  bool
 }
@@ -1755,6 +1757,7 @@ func (n *Node) reconcileAudioLocked() {
 		}()
 	}
 
+	n.syncMacStream(wantRender, ar)
 	if wantRender && !n.renderActive {
 		rctx, cancel := context.WithCancel(n.audioCtx)
 		n.renderCancel = cancel
@@ -1765,7 +1768,10 @@ func (n *Node) reconcileAudioLocked() {
 				n.logger.Printf("audio render: %v", err)
 			}
 			n.mu.Lock()
-			n.renderActive = false
+			if rctx.Err() == nil {
+				n.renderActive = false
+				n.syncMacStream(false, AudioRoute{})
+			}
 			n.mu.Unlock()
 		}()
 	} else if !wantRender && n.renderActive {
@@ -1778,6 +1784,7 @@ func (n *Node) reconcileAudioLocked() {
 
 func (n *Node) stopAudio() {
 	n.mu.Lock()
+	n.syncMacStream(false, AudioRoute{})
 	if n.captureCancel != nil {
 		n.captureCancel()
 		n.captureCancel = nil
