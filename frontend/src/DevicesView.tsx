@@ -4,6 +4,7 @@ import {
   RefreshCw, ShieldCheck, Trash2, Unplug, X,
 } from "lucide-react";
 import type { Config, DiscoveredDevice, Status } from "./generated";
+import { useI18n } from "./i18n";
 
 type Props = {
   status: Status;
@@ -20,13 +21,14 @@ type Props = {
 };
 
 const osBadge = (os: string) =>
-  os === "darwin" ? "macOS" : os === "windows" ? "Windows" : os === "linux" ? "Linux" : os || "设备";
+  os === "darwin" ? "macOS" : os === "windows" ? "Windows" : os === "linux" ? "Linux" : os || "Device";
 
 export function DevicesView({
   status, draft, addresses, fingerprint,
   onRefresh, onConnect, onCancelConnect, onDisconnectPeer, onForgetTrusted,
   onCopyFingerprint, onToggleClipboard,
 }: Props) {
+  const { t } = useI18n();
   const [showManual, setShowManual] = useState(false);
   const [manualAddr, setManualAddr] = useState(draft.server || "");
   const [manualPin, setManualPin] = useState("");
@@ -36,7 +38,6 @@ export function DevicesView({
   const connectedPeers = Object.entries(status.peers ?? {});
   const trustedEntries = Object.entries(draft.trustedPeers ?? {});
 
-  // Also show any connected peers that weren't in UDP discovery (e.g. manual cross-subnet connection).
   const discoveredNames = new Set(discovered.map((d) => d.name));
   const extraConnected = connectedPeers.filter(([name]) => !discoveredNames.has(name));
 
@@ -44,7 +45,7 @@ export function DevicesView({
     event.preventDefault();
     const addr = manualAddr.trim();
     if (!addr) {
-      setManualError("请输入对端 IP 与端口，例如 192.168.1.25:24800");
+      setManualError(t("devices.manualErr"));
       return;
     }
     setManualError("");
@@ -62,21 +63,21 @@ export function DevicesView({
           <div className="device-row-title">
             <strong>{dev.name}</strong>
             <span className="os-tag">{osBadge(dev.os)}</span>
-            {dev.connected && <span className="mini-badge green">已互联</span>}
-            {!dev.connected && dev.trusted && <span className="mini-badge">已配对</span>}
+            {dev.connected && <span className="mini-badge green">{t("common.linked")}</span>}
+            {!dev.connected && dev.trusted && <span className="mini-badge">{t("common.paired")}</span>}
           </div>
           <span className="device-row-sub">
-            {dev.address} · 验证码 {dev.code}
+            {dev.address} · {t("pair.code", { code: dev.code })}
           </span>
         </div>
         <div className="device-row-actions">
           {dev.connected ? (
             <button type="button" className="button stop-action compact" onClick={() => onDisconnectPeer(dev.name)}>
-              <Unplug size={12} /> 断开
+              <Unplug size={12} /> {t("status.disconnect")}
             </button>
           ) : dev.connecting ? (
             <button type="button" className="button secondary compact" onClick={onCancelConnect}>
-              <X size={12} /> 取消请求
+              <X size={12} /> {t("devices.cancelReq")}
             </button>
           ) : (
             <button
@@ -84,7 +85,7 @@ export function DevicesView({
               className={`button compact ${dev.trusted ? "secondary" : "primary"}`}
               onClick={() => onConnect(dev.address, dev.fingerprint, dev.name)}
             >
-              <Link2 size={12} /> {dev.trusted ? "一键重连" : "发起连接"}
+              <Link2 size={12} /> {dev.trusted ? t("devices.reconnect") : t("devices.connect")}
             </button>
           )}
         </div>
@@ -99,15 +100,15 @@ export function DevicesView({
         <div className="panel-header">
           <div className="panel-title">
             <Radar size={14} className="radar-icon" />
-            <h2>局域网附近设备</h2>
-            <span className="count-badge">{discovered.length + extraConnected.length} 台</span>
+            <h2>{t("devices.title")}</h2>
+            <span className="count-badge">{t("devices.count", { n: discovered.length + extraConnected.length })}</span>
           </div>
           <div className="panel-actions">
             <span className="muted-inline">
-              本机 {status.localName} · 端口 {status.listenPort || 24800}
+              {t("devices.localInfo", { name: status.localName, port: status.listenPort || 24800 })}
             </span>
             <button type="button" className="button subtle compact" onClick={onRefresh}>
-              <RefreshCw size={12} /> 刷新
+              <RefreshCw size={12} /> {t("devices.refresh")}
             </button>
           </div>
         </div>
@@ -121,15 +122,15 @@ export function DevicesView({
                 <div className="device-row-title">
                   <strong>{name}</strong>
                   <span className="os-tag">{osBadge(dev.os)}</span>
-                  <span className="mini-badge green">已互联</span>
+                  <span className="mini-badge green">{t("common.linked")}</span>
                 </div>
                 <span className="device-row-sub">
-                  {dev.width > 0 ? `${dev.width} × ${dev.height}` : "已通过手动地址互联"}
+                  {dev.width > 0 ? `${dev.width} × ${dev.height}` : t("devices.manualConnected")}
                 </span>
               </div>
               <div className="device-row-actions">
                 <button type="button" className="button stop-action compact" onClick={() => onDisconnectPeer(name)}>
-                  <Unplug size={12} /> 断开
+                  <Unplug size={12} /> {t("status.disconnect")}
                 </button>
               </div>
             </div>
@@ -138,8 +139,8 @@ export function DevicesView({
           {discovered.length === 0 && extraConnected.length === 0 && (
             <div className="empty-discovery">
               <Radar size={22} strokeWidth={1.6} />
-              <h3>正在自动搜索同一局域网下的设备…</h3>
-              <p>在另一台电脑（Mac / Windows）打开 Deskflow Go，它会自动出现在这里，点击「发起连接」对端确认即可互联。</p>
+              <h3>{t("devices.emptyTitle")}</h3>
+              <p>{t("devices.emptyDesc")}</p>
             </div>
           )}
         </div>
@@ -151,10 +152,10 @@ export function DevicesView({
           <div className="meta-left">
             <ShieldCheck size={14} className="muted-icon" />
             <span>
-              本机地址：
+              {t("devices.localAddr")}
               {addresses.length > 0
                 ? <code>{`${addresses[0]}:${status.listenPort || 24800}`}</code>
-                : <span className="muted-inline">未检测到局域网 IP</span>}
+                : <span className="muted-inline">{t("devices.noIP")}</span>}
             </span>
           </div>
           <div className="meta-right">
@@ -163,23 +164,23 @@ export function DevicesView({
                 type="button"
                 className="switch compact-switch"
                 role="switch"
-                aria-label="共享纯文本剪贴板"
+                aria-label={t("devices.clipboard")}
                 aria-checked={draft.clipboard}
                 onClick={onToggleClipboard}
               >
                 <span />
               </button>
-              <span>共享剪贴板</span>
+              <span>{t("devices.clipboard")}</span>
             </label>
             <button type="button" className="button ghost compact" onClick={onCopyFingerprint}>
-              <Copy size={12} /> 复制指纹
+              <Copy size={12} /> {t("devices.copyPin")}
             </button>
           </div>
         </div>
 
         {trustedEntries.length > 0 && (
           <div className="trusted-bar">
-            <span className="trusted-label">已配对信任</span>
+            <span className="trusted-label">{t("devices.trustedLabel")}</span>
             <div className="chip-row">
               {trustedEntries.map(([fp, name]) => (
                 <span key={fp} className="trusted-chip">
@@ -188,8 +189,8 @@ export function DevicesView({
                   <button
                     type="button"
                     className="trusted-forget"
-                    title="取消信任（下次连接需重新点击接受）"
-                    aria-label={`取消信任 ${name}`}
+                    title={t("devices.forgetTip")}
+                    aria-label={t("devices.forgetTip")}
                     onClick={() => onForgetTrusted(fp)}
                   >
                     <Trash2 size={10} />
@@ -210,35 +211,35 @@ export function DevicesView({
           onClick={() => setShowManual((v) => !v)}
         >
           {showManual ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          <span>手动输入 IP 地址连接（跨网段或防火墙拦截广播时使用）</span>
+          <span>{t("devices.manualToggle")}</span>
         </button>
 
         {showManual && (
           <form className="manual-form" onSubmit={submitManual}>
             <div className="manual-fields">
               <label className="field">
-                对端地址（IP:端口）
+                {t("devices.manualAddr")}
                 <input
                   value={manualAddr}
-                  placeholder="例如 192.168.1.25:24800"
+                  placeholder={t("devices.manualAddrPh")}
                   onChange={(e) => { setManualAddr(e.target.value); setManualError(""); }}
                 />
               </label>
               <label className="field">
-                对端指纹（可选，留空则由对端核对验证码接受）
+                {t("devices.manualPin")}
                 <input
                   value={manualPin}
                   spellCheck={false}
-                  placeholder="可留空"
+                  placeholder={t("devices.manualPinPh")}
                   onChange={(e) => setManualPin(e.target.value)}
                 />
               </label>
             </div>
             {manualError && <p className="field-error">{manualError}</p>}
             <div className="manual-footer">
-              <span className="muted-inline">本机指纹：{fingerprint.slice(0, 16)}…</span>
+              <span className="muted-inline">{t("devices.localPin", { pin: fingerprint.slice(0, 16) })}</span>
               <button type="submit" className="button primary compact">
-                <Link2 size={12} /> 发起连接
+                <Link2 size={12} /> {t("devices.connect")}
               </button>
             </div>
           </form>

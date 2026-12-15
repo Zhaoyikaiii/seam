@@ -4,6 +4,7 @@ import {
 } from "lucide-react";
 import type { Keymap, Preset, RoutingState, Status } from "./generated";
 import { Keys } from "./CommandPalette";
+import { useI18n, type TranslationKey } from "./i18n";
 import { formatBindingKeys } from "./KeymapEditor";
 
 type DeviceItem = {
@@ -30,19 +31,25 @@ type Props = {
 
 const osLabel = (os: string) => os === "darwin" ? "macOS" : os === "windows" ? "Win" : os === "linux" ? "Linux" : "";
 
-export function formatRouteTarget(value: string, localName: string): string {
+export function formatRouteTarget(
+  value: string,
+  localName: string,
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
+): string {
   if (!value) return localName;
-  if (value === "any") return "任意设备";
-  if (value === "off") return "关闭";
-  if (value === "edge") return "边缘跨屏";
-  if (value === "follow") return "跟随指针";
-  return value === localName ? `${value} (本机)` : value;
+  if (value === "any") return t("route.any");
+  if (value === "off") return t("route.off");
+  if (value === "edge") return t("route.edge");
+  if (value === "follow") return t("route.follow");
+  return value === localName ? t("route.localTag", { name: value }) : value;
 }
 
 export function RoutingMatrix({
   devices, localName, routing, presets, keymap, status,
   onChangeRouting, onApplyPreset, onCreatePreset, onEditPreset, onOverwritePreset, onDeletePreset,
 }: Props) {
+  const { t } = useI18n();
+
   function update(patch: Partial<RoutingState>) {
     onChangeRouting({
       ...routing,
@@ -73,7 +80,7 @@ export function RoutingMatrix({
   return (
     <div className="matrix-view">
       {/* Single-Row Profiles / Configurations Bar */}
-      <section className="preset-bar" aria-label="配置方案">
+      <section className="preset-bar" aria-label={t("palette.section.presets")}>
         <div className="preset-list">
           {presets.map((preset) => {
             const active = routing.presetId === preset.id;
@@ -90,8 +97,8 @@ export function RoutingMatrix({
                     <button
                       type="button"
                       className="preset-tool"
-                      title="用当前路由覆盖此配置"
-                      aria-label={`更新配置 ${preset.name}`}
+                      title={t("matrix.overwritePreset")}
+                      aria-label={t("matrix.overwritePreset")}
                       onClick={() => onOverwritePreset(preset.id)}
                     >
                       <RefreshCw size={11} />
@@ -99,8 +106,8 @@ export function RoutingMatrix({
                     <button
                       type="button"
                       className="preset-tool"
-                      title="重命名配置"
-                      aria-label={`编辑配置 ${preset.name}`}
+                      title={t("matrix.renamePreset")}
+                      aria-label={t("matrix.renamePreset")}
                       onClick={() => onEditPreset(preset)}
                     >
                       <Pencil size={11} />
@@ -109,8 +116,8 @@ export function RoutingMatrix({
                       <button
                         type="button"
                         className="preset-tool danger-icon"
-                        title="删除配置"
-                        aria-label={`删除配置 ${preset.name}`}
+                        title={t("matrix.deletePreset")}
+                        aria-label={t("matrix.deletePreset")}
                         onClick={() => onDeletePreset(preset.id)}
                       >
                         <Trash2 size={11} />
@@ -123,12 +130,12 @@ export function RoutingMatrix({
           })}
         </div>
         <button type="button" className="button subtle compact" onClick={onCreatePreset}>
-          <Plus size={13} /> 新建配置
+          <Plus size={13} /> {t("matrix.newPreset")}
         </button>
       </section>
 
       {/* Clean 3-Channel Routing Panel */}
-      <section className="panel matrix-panel" aria-label="外设路由">
+      <section className="panel matrix-panel" aria-label={t("tab.routing")}>
         {/* Row 1: Pointer Source + Default Edge Crossing */}
         <div className="channel-row compact-row">
           <div className="channel-head">
@@ -136,23 +143,25 @@ export function RoutingMatrix({
               <span className="channel-icon"><MousePointer2 size={14} /></span>
               <div>
                 <div className="channel-title-line">
-                  <h3>指针来源</h3>
-                  <span className="live-focus-pill">焦点 · {status.focus || localName}</span>
+                  <h3>{t("matrix.ptrTitle")}</h3>
+                  <span className="live-focus-pill">{t("matrix.ptrFocus", { name: status.focus || localName })}</span>
                 </div>
-                <p>选择用哪台设备的鼠标或触摸板，默认沿屏幕边缘自由跨屏</p>
+                <p>{t("matrix.ptrDesc")}</p>
               </div>
             </div>
             <label className="target-override">
-              <span>行为</span>
+              <span>{t("matrix.ptrBehavior")}</span>
               <select
                 className="compact-select"
-                aria-label="指针控制目标"
+                aria-label={t("matrix.ptrBehavior")}
                 value={pointerTarget}
                 onChange={(e) => update({ pointer: { ...routing.pointer, target: e.target.value } })}
               >
-                <option value="edge">边缘跨屏（默认）</option>
+                <option value="edge">{t("matrix.ptrEdgeDefault")}</option>
                 {devices.map((d) => (
-                  <option key={d.name} value={d.name}>锁定在 {d.name}{d.local ? " (本机)" : ""}</option>
+                  <option key={d.name} value={d.name}>
+                    {t("matrix.ptrLockOn", { name: d.local ? t("route.localTag", { name: d.name }) : d.name })}
+                  </option>
                 ))}
               </select>
             </label>
@@ -163,7 +172,7 @@ export function RoutingMatrix({
               className={`route-chip ${routing.pointer.source === "any" ? "selected" : ""}`}
               onClick={() => update({ pointer: { ...routing.pointer, source: "any" } })}
             >
-              任意设备
+              {t("route.any")}
             </button>
             {devices.map((dev) => (
               <button
@@ -175,7 +184,7 @@ export function RoutingMatrix({
                 <i className={`dev-dot ${dev.local ? "local" : dev.online ? "online" : ""}`} />
                 {dev.local ? <Monitor size={11} /> : <Laptop size={11} />}
                 <span>{dev.name}</span>
-                {dev.local && <em className="chip-tag">本机</em>}
+                {dev.local && <em className="chip-tag">{t("common.local")}</em>}
                 {!dev.local && osLabel(dev.os) && <em className="chip-tag">{osLabel(dev.os)}</em>}
               </button>
             ))}
@@ -189,10 +198,10 @@ export function RoutingMatrix({
               <span className="channel-icon"><Keyboard size={14} /></span>
               <div>
                 <div className="channel-title-line">
-                  <h3>键盘跨屏</h3>
-                  <span className="live-focus-pill">跟随指针 · {status.keyboardFocus || localName}</span>
+                  <h3>{t("matrix.keyTitle")}</h3>
+                  <span className="live-focus-pill">{t("matrix.keyFocus", { name: status.keyboardFocus || localName })}</span>
                 </div>
-                <p>默认任意电脑的键盘都可跨屏输入，光标在哪个屏幕就向哪台电脑打字</p>
+                <p>{t("matrix.keyDesc")}</p>
               </div>
             </div>
           </div>
@@ -202,7 +211,7 @@ export function RoutingMatrix({
               className={`route-chip ${keyboardSource === "any" ? "selected" : ""}`}
               onClick={() => update({ keyboard: { source: "any", target: "follow" } })}
             >
-              任意电脑键盘（推荐）
+              {t("matrix.keyAny")}
             </button>
             {devices.map((dev) => (
               <button
@@ -213,8 +222,8 @@ export function RoutingMatrix({
               >
                 <i className={`dev-dot ${dev.local ? "local" : dev.online ? "online" : ""}`} />
                 {dev.local ? <Monitor size={11} /> : <Laptop size={11} />}
-                <span>仅 {dev.name}</span>
-                {dev.local && <em className="chip-tag">本机</em>}
+                <span>{t("matrix.keyOnly", { name: dev.name })}</span>
+                {dev.local && <em className="chip-tag">{t("common.local")}</em>}
                 {!dev.local && osLabel(dev.os) && <em className="chip-tag">{osLabel(dev.os)}</em>}
               </button>
             ))}
@@ -223,7 +232,7 @@ export function RoutingMatrix({
               className={`route-chip ${keyboardSource === "off" ? "selected" : ""}`}
               onClick={() => update({ keyboard: { source: "off", target: "follow" } })}
             >
-              各自独立
+              {t("matrix.keyIndependent")}
             </button>
           </div>
         </div>
@@ -237,21 +246,25 @@ export function RoutingMatrix({
               </span>
               <div>
                 <div className="channel-title-line">
-                  <h3>声音汇聚输出</h3>
+                  <h3>{t("matrix.audTitle")}</h3>
                   {routing.audio.enabled ? (
                     <span className={`live-focus-pill ${status.audio.active ? "streaming" : ""}`}>
-                      {status.audio.rendering ? "混音播放中" : status.audio.capturing ? "推流中" : `汇聚到 ${routing.audio.target || localName}`}
+                      {status.audio.rendering
+                        ? t("matrix.audRendering")
+                        : status.audio.capturing
+                          ? t("matrix.audCapturing")
+                          : t("matrix.audTo", { name: routing.audio.target || localName })}
                     </span>
                   ) : (
-                    <span className="live-focus-pill">各自播放</span>
+                    <span className="live-focus-pill">{t("matrix.audSeparate")}</span>
                   )}
                   {status.audio.rendering && (
-                    <span className="audio-meter" aria-label="实时电平">
+                    <span className="audio-meter" aria-label="Audio level">
                       <i style={{ width: `${Math.max(8, audioLevelPct)}%` }} />
                     </span>
                   )}
                 </div>
-                <p>所有已连接设备的系统声音自动汇聚到所选电脑混音播放</p>
+                <p>{t("matrix.audDesc")}</p>
               </div>
             </div>
             <label className="mute-option">
@@ -259,13 +272,13 @@ export function RoutingMatrix({
                 type="button"
                 className="switch compact-switch"
                 role="switch"
-                aria-label="推流时静音来源设备"
+                aria-label={t("matrix.audMuteEcho")}
                 aria-checked={routing.audio.muteSource}
                 onClick={() => update({ audio: { ...routing.audio, muteSource: !routing.audio.muteSource } })}
               >
                 <span />
               </button>
-              <span>防回声静音</span>
+              <span>{t("matrix.audMuteEcho")}</span>
             </label>
           </div>
           <div className="chip-row">
@@ -274,7 +287,7 @@ export function RoutingMatrix({
               className={`route-chip ${!routing.audio.enabled ? "selected" : ""}`}
               onClick={() => selectAudioOutput("off")}
             >
-              各自播放（关闭）
+              {t("matrix.audSeparateBtn")}
             </button>
             {devices.map((dev) => (
               <button
@@ -285,8 +298,8 @@ export function RoutingMatrix({
               >
                 <i className={`dev-dot ${dev.local ? "local" : dev.online ? "online" : ""}`} />
                 {dev.local ? <Monitor size={11} /> : <Laptop size={11} />}
-                <span>汇聚到 {dev.name}</span>
-                {dev.local && <em className="chip-tag">本机扬声器</em>}
+                <span>{t("matrix.audConvergeBtn", { name: dev.name })}</span>
+                {dev.local && <em className="chip-tag">{t("matrix.localSpeaker")}</em>}
               </button>
             ))}
           </div>
@@ -296,13 +309,20 @@ export function RoutingMatrix({
       {/* Compact Active Summary Bar */}
       <div className="route-summary-bar">
         <span>
-          <strong>当前生效</strong>
+          <strong>{t("matrix.activeSummary")}</strong>
           {" · "}
-          {formatRouteTarget(routing.pointer.source, localName)} 指针（{formatRouteTarget(pointerTarget, localName)}）
+          {t("matrix.summaryPtr", {
+            src: formatRouteTarget(routing.pointer.source, localName, t),
+            mode: formatRouteTarget(pointerTarget, localName, t),
+          })}
           {" · "}
-          {keyboardSource === "off" ? "键盘各自独立" : `${formatRouteTarget(keyboardSource, localName)} 键盘跟随指针`}
+          {keyboardSource === "off"
+            ? t("matrix.summaryKeyOff")
+            : t("matrix.summaryKeyFollow", { src: formatRouteTarget(keyboardSource, localName, t) })}
           {" · "}
-          {routing.audio.enabled ? `声音 → ${formatRouteTarget(routing.audio.target, localName)}` : "声音各自播放"}
+          {routing.audio.enabled
+            ? t("footer.audioTo", { target: formatRouteTarget(routing.audio.target, localName, t) })
+            : t("matrix.summaryAudOff")}
         </span>
         {status.audio.note && <span className="audio-note">{status.audio.note}</span>}
       </div>

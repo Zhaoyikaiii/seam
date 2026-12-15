@@ -1,6 +1,7 @@
 import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { ArrowLeftRight, ArrowUpDown, Laptop, Monitor, Plus } from "lucide-react";
 import type { Cell, Layout, Status } from "./generated";
+import { useI18n } from "./i18n";
 import { addCell, directions, keyOf, occupying } from "./layout";
 
 type Props = {
@@ -23,6 +24,7 @@ type Drag = {
 };
 
 export function Board({ layout, status, selected, locked, onSelect, onMove, onAdd }: Props) {
+  const { t } = useI18n();
   const [drag, setDrag] = useState<Drag | null>(null);
   const pointer = useRef<Drag | null>(null);
   const positions = Object.values(layout.screens);
@@ -69,16 +71,20 @@ export function Board({ layout, status, selected, locked, onSelect, onMove, onAd
     }
   }
 
+  const caption = status.focus
+    ? (status.keyboardFocus && status.keyboardFocus !== status.focus
+      ? t("layout.boardCaptionSplit", { ptr: status.focus, key: status.keyboardFocus })
+      : t("layout.boardCaption", { ptr: status.focus }))
+    : t("layout.boardDefault");
+
   return (
     <div className="board">
       <div className="board-meta">
         <span className={`board-caption ${status.focus ? "active" : ""}`}>
           <i />
-          {status.focus
-            ? `指针 → ${status.focus}${status.keyboardFocus && status.keyboardFocus !== status.focus ? ` · 键盘 → ${status.keyboardFocus}` : ""}`
-            : "边缘跨屏拓扑"}
+          {caption}
         </span>
-        <span className="board-hint">{locked ? "停止连接后可编辑布局" : "拖动远程屏幕调整边缘位置"}</span>
+        <span className="board-hint">{locked ? t("layout.boardHintLocked") : t("layout.boardHintDrag")}</span>
       </div>
       <div className="board-scroll">
         <div
@@ -92,7 +98,7 @@ export function Board({ layout, status, selected, locked, onSelect, onMove, onAd
             const location = keyOf(cell);
             const name = occupied.get(location);
             const isHost = name === layout.primary;
-            const online = name && Boolean(status.peers[name]);
+            const online = name && Boolean(status.peers?.[name]);
             const ptrFocus = name === status.focus;
             const keyFocus = name === status.keyboardFocus;
             const inFocus = ptrFocus || keyFocus;
@@ -102,16 +108,16 @@ export function Board({ layout, status, selected, locked, onSelect, onMove, onAd
             const down = name && occupying(layout, { ...cell, row: cell.row + 1 });
             const dragging = drag && drag.name === name;
             const metaText = ptrFocus && keyFocus
-              ? "指针 + 键盘"
+              ? t("layout.screenBoth")
               : ptrFocus
-                ? "指针焦点"
+                ? t("layout.screenPtr")
                 : keyFocus
-                  ? "键盘焦点"
+                  ? t("layout.screenKey")
                   : isHost
-                    ? "本机 · 主屏"
+                    ? t("layout.screenHost")
                     : online
-                      ? "已连接"
-                      : "离线";
+                      ? t("common.connected")
+                      : t("common.offline");
             return (
               <div className="board-cell" data-cell={location} key={location}>
                 {right && <span className="edge horizontal"><ArrowLeftRight size={12} /></span>}
@@ -119,7 +125,7 @@ export function Board({ layout, status, selected, locked, onSelect, onMove, onAd
                 {name ? (
                   <button
                     type="button"
-                    aria-label={`选择屏幕 ${name}`}
+                    aria-label={name}
                     aria-pressed={selected === name}
                     data-focus={inFocus || undefined}
                     className={`screen ${isHost ? "host-screen" : ""} ${selected === name ? "selected" : ""} ${online ? "online" : ""} ${isDrop && !dragging ? "drop-target" : ""} ${!locked && !isHost ? "movable" : ""} ${dragging ? "dragging" : ""}`}
@@ -140,7 +146,7 @@ export function Board({ layout, status, selected, locked, onSelect, onMove, onAd
                     className={`empty-screen ${isDrop ? "drop-target" : ""}`}
                     hidden={!canAdd && !drag}
                     disabled={!canAdd || Boolean(drag)}
-                    aria-label={`在第 ${cell.column} 列第 ${cell.row} 行添加屏幕`}
+                    aria-label={`${cell.column},${cell.row}`}
                     tabIndex={canAdd ? 0 : -1}
                     onClick={() => onAdd(cell)}
                   >

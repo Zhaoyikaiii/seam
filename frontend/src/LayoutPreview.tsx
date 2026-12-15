@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { ArrowLeftRight, ArrowUpDown, Check, Laptop, Monitor } from "lucide-react";
 import type { DeviceStatus, Layout } from "./generated";
+import { useI18n, type TranslationKey } from "./i18n";
 import { keyOf, occupying } from "./layout";
 
 type Props = {
@@ -11,16 +12,21 @@ type Props = {
   active: boolean;
 };
 
-export function describeRelativeDirection(dx: number, dy: number): string {
+export function describeRelativeDirection(
+  dx: number,
+  dy: number,
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
+): string {
   const parts: string[] = [];
-  if (dx > 0) parts.push("右侧");
-  else if (dx < 0) parts.push("左侧");
-  if (dy > 0) parts.push("下方");
-  else if (dy < 0) parts.push("上方");
-  return parts.length ? parts.join("") : "同位";
+  if (dx > 0) parts.push(t("layout.dir.right"));
+  else if (dx < 0) parts.push(t("layout.dir.left"));
+  if (dy > 0) parts.push(t("layout.dir.down"));
+  else if (dy < 0) parts.push(t("layout.dir.up"));
+  return parts.length ? parts.join(" / ") : t("layout.dir.same");
 }
 
 export function MiniLayoutPreview({ title, layout, localName, peers, active }: Props) {
+  const { t } = useI18n();
   const entries = Object.entries(layout.screens);
   const origin = layout.screens[layout.primary] ?? { column: 0, row: 0 };
   const colsArr = entries.map(([, c]) => c.column);
@@ -45,11 +51,11 @@ export function MiniLayoutPreview({ title, layout, localName, peers, active }: P
       <div className="preview-header">
         <div>
           <h3>{title}</h3>
-          <span className="preview-sub">{entries.length} 台屏幕 · 边缘跨屏拓扑</span>
+          <span className="preview-sub">{t("layout.previewSub", { n: entries.length })}</span>
         </div>
         {active && (
           <span className="mini-badge green">
-            <Check size={10} /> 当前
+            <Check size={10} /> {t("common.current")}
           </span>
         )}
       </div>
@@ -76,7 +82,7 @@ export function MiniLayoutPreview({ title, layout, localName, peers, active }: P
                       {isLocal ? <Monitor size={12} /> : <Laptop size={12} />}
                     </div>
                     <strong title={name}>{name}</strong>
-                    <span>{isLocal ? "本机" : online ? "在线" : "远程"}</span>
+                    <span>{isLocal ? t("common.local") : online ? t("common.online") : t("common.remote")}</span>
                   </div>
                 ) : (
                   <div className="mini-empty" />
@@ -95,7 +101,11 @@ export function MiniLayoutPreview({ title, layout, localName, peers, active }: P
             <div key={name} className="preview-meta-row">
               <span className="preview-meta-key">{name}</span>
               <span className="preview-meta-val">
-                位于本机{describeRelativeDirection(dx, dy)} ({dx >= 0 ? `+${dx}` : dx}, {dy >= 0 ? `+${dy}` : dy})
+                {t("layout.previewPos", {
+                  dir: describeRelativeDirection(dx, dy, t),
+                  dx: dx >= 0 ? `+${dx}` : dx,
+                  dy: dy >= 0 ? `+${dy}` : dy,
+                })}
               </span>
             </div>
           );
@@ -103,7 +113,7 @@ export function MiniLayoutPreview({ title, layout, localName, peers, active }: P
       </div>
 
       <div className="preview-foot">
-        {active ? "当前正在使用此相对位置" : "按 Enter 立即切换并同步到对端"}
+        {active ? t("layout.previewActive") : t("layout.previewHint")}
       </div>
     </div>
   );

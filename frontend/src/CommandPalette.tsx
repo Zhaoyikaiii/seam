@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CornerDownLeft, Search, X, type LucideIcon } from "lucide-react";
+import { useI18n } from "./i18n";
 
 export type Command = {
   id: string;
@@ -34,12 +35,14 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function CommandPalette({ commands, status, shortcut, onDismiss }: {
+export function CommandPalette({ commands, status, shortcut, onDismiss, onToggleLang }: {
   commands: Command[];
   status: React.ReactNode;
   shortcut: boolean;
   onDismiss: () => void;
+  onToggleLang: () => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -83,12 +86,12 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
           data-command-search
           role="combobox"
           aria-expanded="true"
-          aria-label="搜索命令或路由预设"
+          aria-label={t("palette.placeholder")}
           aria-autocomplete="list"
           aria-controls="commands"
           aria-activedescendant={activeCommand ? `command-${activeCommand.id}` : undefined}
           value={query}
-          placeholder="搜索命令、外设路由或场景预设…"
+          placeholder={t("palette.placeholder")}
           spellCheck={false}
           onKeyDown={onKeys}
           onChange={(event) => { setQuery(event.target.value); setCursor(0); }}
@@ -98,18 +101,26 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
             <button
               type="button"
               className="icon-button"
-              aria-label="清除搜索"
+              aria-label={t("palette.clearSearch")}
               onClick={() => { setQuery(""); setCursor(0); input.current?.focus(); }}
             >
               <X size={14} />
             </button>
           )}
+          <button
+            type="button"
+            className="lang-chip"
+            title={t("footer.langTitle")}
+            onClick={onToggleLang}
+          >
+            {t("footer.langLabel")}
+          </button>
           {status}
           <button
             type="button"
             className="icon-button close-panel"
-            aria-label="隐藏面板"
-            title="隐藏面板 (Esc)"
+            aria-label={t("palette.hidePanel")}
+            title={`${t("palette.hidePanel")} (Esc)`}
             onClick={onDismiss}
           >
             <X size={15} />
@@ -118,9 +129,9 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
       </header>
 
       <div className={`palette-body ${activeCommand?.preview ? "with-preview" : ""}`}>
-        <div className="results" ref={results} id="commands" role="listbox" aria-label="命令">
+        <div className="results" ref={results} id="commands" role="listbox" aria-label={t("footer.commands")}>
           {words.length > 0 && shown.length > 0 && (
-            <div className="results-section">搜索结果 · {shown.length}</div>
+            <div className="results-section">{t("palette.searchResults", { n: shown.length })}</div>
           )}
           {shown.map((entry, index) => {
             const Icon = entry.icon;
@@ -147,16 +158,16 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
                     <span className="command-title">{entry.title}</span>
                     <span className="command-hint">{entry.hint}</span>
                   </span>
-                  {entry.active && <span className="active-tag">生效中</span>}
+                  {entry.active && <span className="active-tag">{t("common.active")}</span>}
                   {entry.keys && <Keys items={entry.keys} />}
                 </button>
               </div>
             );
           })}
-          {!shown.length && <div className="no-commands">没有匹配的命令</div>}
+          {!shown.length && <div className="no-commands">{t("palette.noMatches")}</div>}
         </div>
         {activeCommand?.preview && (
-          <aside className="palette-preview" aria-label="指令预览">
+          <aside className="palette-preview" aria-label="Preview">
             {activeCommand.preview}
           </aside>
         )}
@@ -168,7 +179,7 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
           {shortcut && (
             <>
               <span className="footer-sep" />
-              <span className="summon-shortcut"><Keys items={["Ctrl", "Alt", "Space"]} /> 唤起</span>
+              <span className="summon-shortcut"><Keys items={["Ctrl", "Alt", "Space"]} /> {t("palette.summon")}</span>
             </>
           )}
         </div>
@@ -183,7 +194,7 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
             </>
           )}
           <span className="footer-action">
-            <span>隐藏</span>
+            <span>{t("palette.hide")}</span>
             <Keys items={["Esc"]} />
           </span>
         </div>

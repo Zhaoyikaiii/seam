@@ -1,94 +1,104 @@
-# deskflow-go
+# Deskflow Go
 
-Deskflow 键鼠共享核心的 Go 实现。服务端采集本机输入，客户端在自己的桌面注入事件。鼠标移到屏幕边缘即可切换。按 **Ctrl+Alt+F12** 可以立即返回服务端。客户端断线时会释放已注入的按键和鼠标按钮。
+面向多电脑协同办公的跨平台外设路由与共享工具（Go + React + MyGo），采用 **Raycast 风格统一命令面板**，支持 **指针、键盘与系统声音的灵活协同**、**局域网自动发现一键配对**、**Leader Key 多键快捷指令**、**常用屏幕相对位置预览切换**以及 **中英文（i18n）实时切换**。
 
-## 桌面界面
+---
 
-MyGo 和 React 提供深色托盘命令面板。首次启动时显示面板，之后可以从系统托盘或用 **Ctrl+Alt+Space** 唤起。隐藏面板后，共享仍在后台运行。通过托盘菜单或搜索 **退出 Deskflow Go** 可停止共享并退出。
+## 核心特性
+
+### 1. Raycast 风格统一悬浮面板
+- 所有视图（命令面板、路由与配置、快捷键、屏幕布局、附近设备、活动日志）统一在单个 **`780 × 520`** 无边框暗色窗口内无缝切换，无窗口跳动。
+- 按 **`Ctrl + Alt + Space`** 全局唤起/隐藏，设置页内支持 **`Tab` / `Shift + Tab`** 循环切换标签。
+- 内置 **中 / 英（`中文 / English`）** 实时切换：可点击搜索条或底栏 `EN / 中` 按钮，或在命令面板直接搜索 `English` / `语言` 一键切换。
+
+### 2. 局域网自动发现 + 一键发起与接受
+- 启动后后台自动开启 mTLS 监听与局域网 UDP 发现（组播 + 子网广播双通道），无需区分“主机/客户端”、无需手动抄 IP 与 64 位指纹。
+- 在一端点击 **`发起连接`**（或在命令面板直接回车邀请附近设备），对端自动弹出确认条与双端一致的 **6 位安全验证码**，点击 **`接受并互联`** 即可完成证书指纹固定、自动加入屏幕布局并建立双向加密通道。
+- 同时保留折叠的「手动输入 IP 地址连接」，适配跨网段或禁用广播的网络环境。
+
+### 3. 跨设备指针、键盘与声音灵活协同
+- **指针（鼠标 / 触摸板）**：默认沿屏幕边缘自由跨屏；支持选择任意设备指针或指定某台电脑（如 Mac 触摸板）主导跨屏，也可按需锁定单机。
+- **键盘自动跟随**：默认 **任意一台已连接电脑的键盘都可跨屏输入**，光标在哪个屏幕就自动向哪台电脑打字（通过实时焦点同步帧 `MFOC` 双向同步）。
+- **低延迟音频汇聚**：局域网 48kHz 立体声 10ms PCM 推流与多源混音，支持将多台电脑的系统声音汇聚到同一台电脑扬声器/耳机播放，并支持防回声静音选项。
+- **配置方案（Profiles）**：支持将指针/键盘/声音组合保存为多套配置，随时一键或快捷键热切换，无需断开重连。
+
+### 4. Leader Key 组合键序与自定义快捷指令
+- 支持录制任意 **Leader 前导键**（默认 `Ctrl + Alt + L`，可自定义如 `Alt + Space`、`Ctrl + ;`、`F8` 等）与等待超时。
+- 支持类似 Neovim / tmux 的 **多键序列**（如 `Leader m r` 切远程指针、`Leader a l` 声音汇聚本机、`Leader a t` 开关音频）以及全局直接快捷键。
+- 在「快捷键」页可增删编辑任意指令、自由调整顺序与置顶状态（直接决定命令面板展示顺序）；进入 Leader 等待态时底部自动弹出 **Which-Key 提示条**。
+- 始终保留 **`Ctrl + Alt + F12`** 紧急收回所有控制权回本机。
+
+### 5. 常用屏幕相对位置 + 命令面板实时预览
+- 在「屏幕布局」页拖拽调整多台电脑的相对位置（如 Mac 在右侧 / 左侧 / 下方），可一键 **`存为常用位置`**。
+- 切换位置方案时通过 `MLAY` 实时同步到已连接对端，无需断开重连。
+- 在命令面板选中任意位置方案时，右侧自动展开 **实时分栏拓扑预览图**，按 `Enter` 立即生效。
+
+---
+
+## 快捷键速查
 
 | 快捷键 | 操作 |
 | --- | --- |
-| Ctrl+Alt+Space | 唤起或隐藏面板。主机正在控制远程屏幕时，会先收回本机键鼠。 |
-| ↑ / ↓ 和 Enter | 选择并执行搜索结果 |
-| Ctrl+K | 返回命令搜索 |
-| Ctrl+Enter | 启动共享、连接主机或停止当前连接 |
-| Ctrl+1 / Ctrl+2 / Ctrl+3 | 打开屏幕布局、连接设置或活动日志 |
-| Ctrl+S | 保存设置或布局 |
-| Esc | 清除搜索、返回命令面板或隐藏面板 |
+| `Ctrl + Alt + Space` | 全局唤起 / 隐藏命令面板 |
+| `Ctrl + Alt + L`（可自定义） | 触发 **Leader 前导键**，随后输入自定义键序（如 `m r`、`a l`、`a t`） |
+| `Ctrl + Alt + F12` | 紧急收回全部键鼠控制权回本机 |
+| `↑` / `↓` 与 `Enter` | 在命令面板选择、预览并执行命令 |
+| `Tab` / `Shift + Tab` | 在设置页内顺向 / 反向切换标签（输入框内可用 `Ctrl + Tab`） |
+| `Ctrl + 1` ~ `Ctrl + 5` | 快速跳转到 路由与配置 / 快捷键 / 屏幕布局 / 附近设备 / 日志 |
+| `Ctrl + K` | 返回命令面板搜索 |
+| `Ctrl + S` | 保存布局与配置更改 |
+| `Esc` | 清除搜索、返回命令面板或隐藏面板 |
 
-在 **屏幕布局** 中可以拖动、添加和重命名远程屏幕。启动共享前保存布局，运行时可以看到哪些设备在线，以及键鼠当前由哪个屏幕接收。
+---
 
-1. 在主机选择 **共享本机键鼠**，把另一台电脑的屏幕名称加入布局。
-2. 在另一台电脑选择 **由其他电脑控制**，填写主机地址及布局中的屏幕名称。
-3. 打开两台电脑的 **连接设置**，交换页面中显示的证书指纹。把远程电脑的指纹填到主机的受信任列表，把主机的指纹填到远程电脑的主机指纹字段。
-4. 在主机点击 **启动共享**，再在另一台电脑点击 **连接主机**。
+## 快速开发与构建
 
-Windows 桌面版使用 WebView2。使用 Go 1.27.3 或更新版本和 Node.js 22.12 或更新版本构建。
+环境要求：**Go 1.27+**、**Node.js 22+**（Windows 桌面版使用 WebView2；安装了 [Just](https://github.com/casey/just) 时可直接用 `just` 任务）。
 
-安装了 Just 时，可以在项目根目录运行 `just setup` 和 `just build`。运行 `just` 可查看全部任务。
+```powershell
+# 安装 Go 与前端依赖
+just setup
+
+# 启动桌面应用开发模式（MyGo + Vite 热更新）
+just dev
+
+# 重新生成 Go -> TypeScript RPC 绑定
+just generate
+
+# 构建桌面应用（输出至 bin/desktop-panel/）
+just build
+
+# 运行测试、静态检查与前端构建
+just check
+```
+
+不使用 `just` 时可直接执行：
 
 ```powershell
 npm --prefix frontend ci
 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 generate
-go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-installer
-```
-
-构建结果位于 `bin/desktop-panel/windows-amd64/`。应用在本机用户配置目录下保存布局和设备证书。运行时可通过 `-profile <目录>` 使用独立配置。
-
-## 构建
-
-命令行入口使用同一 Go 模块。Windows 和 Linux X11 的构建都不需要 CGO。Linux 运行时需要支持 XTEST 的 Xorg 会话。
-
-```powershell
-go build -trimpath -o deskflow-go.exe ./cmd/deskflow-go
-```
-
-```sh
-CGO_ENABLED=0 go build -trimpath -o deskflow-go ./cmd/deskflow-go
-```
-
-## 两台电脑运行
-
-每台电脑各生成一对证书和私钥，并交换命令输出的 SHA-256 指纹。私钥保存在生成它的电脑上。
-
-```powershell
-# 主机
-.\deskflow-go.exe cert -name main -cert main.pem -key main.key
-
-# 客户端
-.\deskflow-go.exe cert -name laptop -cert laptop.pem -key laptop.key
-```
-
-主机使用仓库中的 [layout.example.json](layout.example.json)。它把 `laptop` 放在 `main` 右侧。可以添加相邻的网格单元来配置更多电脑。
-
-```powershell
-# 主机。将 CLIENT_SHA256 替换为客户端证书指纹。
-.\deskflow-go.exe server -layout layout.example.json -cert main.pem -key main.key -trust-client CLIENT_SHA256 -clipboard
-
-# 客户端。将 SERVER_IP 和 SERVER_SHA256 替换为主机地址及其证书指纹。
-.\deskflow-go.exe client -server SERVER_IP:24800 -name laptop -cert laptop.pem -key laptop.key -trust-server SERVER_SHA256 -clipboard
-```
-
-Linux 使用 `./deskflow-go` 运行同样的参数。服务端默认监听 TCP 24800，可以用 `-listen` 指定监听地址。客户端默认自动重连，`-once` 可在断开后退出。正常退出使用 **Ctrl+C**。
-
-两端加 `-clipboard` 可共享 UTF-8 纯文本，单次文本大小上限为 64 KiB。Windows 通过 Win32 API 读写剪贴板。X11 通过 `CLIPBOARD` selection 与桌面应用交换文本。
-
-## 协议与覆盖范围
-
-- 实现 Deskflow 1.6–1.8 的基础握手、心跳、键鼠事件和纯文本剪贴板。服务端默认使用 `Barrier` 握手标识，也支持 `-protocol Synergy`。
-- TLS 默认启用。服务端可用 `-trust-client` 接受多个以逗号分隔的指纹。原版客户端无法出示受信任的证书时，可显式使用 `-allow-unverified-clients`。双方都关闭 TLS 的调试环境可以使用 `-plain`。
-- 键鼠核心覆盖 Windows 和 Linux X11。macOS、Wayland、服务模式、键盘布局同步、文件拖放和富文本剪贴板尚未移植。启动时读取桌面尺寸，更改显示器布局后需重启共享。
-- 协议参考的上游源码。 [Deskflow 42cb8af](https://github.com/deskflow/deskflow/tree/42cb8af242ef9f0b4b64e58a9fba1fd8f07fc7be)
-
-## 性能与验证
-
-连接复用接收缓冲区。服务端用有界队列合并连续的绝对鼠标移动，并保留按键和按钮的顺序。单次网络写入最多批处理 32 个输入事件。队列无法继续容纳离散输入时会结束该连接，让客户端释放已按下的键。
-
-```sh
+npm --prefix frontend run build
 go test -race ./...
-go test -run '^$' -bench . -benchmem ./internal/protocol ./internal/share
 ```
 
-基准覆盖单条鼠标消息的编解码和入队，均可做到每次 0 堆分配。基准耗时只衡量对应的 Go 函数，端到端延迟还取决于系统输入、网络和物理设备。
+---
 
-在两个隔离的 X11 桌面之间验证了切屏、鼠标移动、按键、点击、滚轮和双向中文剪贴板。在 Windows 上验证了官方 Deskflow 1.27.0 客户端连接 Go 服务端，以及 Go 客户端使用 TLS 1.3 连接官方服务端。在 X11 上另外验证了 Go 客户端与 Barrier 2.4 服务端协商协议 1.6。
+## 平台与协议覆盖
+
+- **桌面端双向互联引擎**（`internal/matrix`、`internal/discovery`、`internal/audio`）：
+  - **Windows**：纯 Go 低级钩子（`WH_MOUSE_LL` / `WH_KEYBOARD_LL`）+ `SendInput` + WASAPI Loopback 采集 / `waveOut` 混音播放，零 CGO。
+  - **macOS**：纯 Go（`purego`）CoreGraphics `CGEventTap` / `CGEventPost` + `pbpaste/pbcopy` + AudioToolbox `AudioQueue` 播放，零 CGO（需在「隐私与安全性 → 辅助功能 / 输入监控」授权；macOS 14.2+ 系统声音采集已预留 Core Audio Process Tap 探测）。
+  - **Linux X11**：纯 Go `xgb` / `XTEST` 键鼠拆分拦截与注入 + `CLIPBOARD` 同步。
+- **传统 CLI 兼容模式**（`cmd/deskflow-go`）：保留与上游 Deskflow / Barrier 1.6–1.8 协议兼容的命令行服务端与客户端（`just build-cli`）。
+
+---
+
+## 测试与验证
+
+```sh
+go vet ./...
+go test -race ./...
+npm --prefix frontend run build
+```
+
+测试覆盖协议编解码、有界输入队列、音频多源混音与抖动控制、UDP 发现验证码、mTLS 一键发起/接受握手、双向键鼠拆分 + 键盘自动跟随焦点同步、Leader 多键序列以及布局方案实时同步。
