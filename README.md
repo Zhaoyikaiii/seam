@@ -10,7 +10,25 @@
   <img src="https://img.shields.io/badge/Go-0%20CGO-18181b?style=flat-square" alt="Go 0 CGO" />
 </p>
 
-A cross-platform peripheral routing and sharing tool built with Go, React, and MyGo. Seam stitches your Windows, macOS, and Linux (X11) displays together at the edge with a unified keyboard-first command palette for sharing pointers, keyboards, multi-finger touchpad gestures, and LAN audio.
+**Use the same everyday shortcuts on Windows and Mac.** Copy text on Windows with `Ctrl+C`, move your pointer to the Mac, and paste with `Ctrl+V`. Press `Win+Shift+S` to capture part of the Mac screen, then paste the screenshot back on Windows.
+
+Seam lets you share a keyboard and mouse across Windows, macOS, and Linux (X11) over a local network. You can also share trackpad gestures and audio. On the Mac, [WinKeys](#windows-shortcuts-on-a-mac) translates familiar shortcuts like `Alt+Tab` for switching apps. The [shared clipboard](#shared-clipboard) syncs text and images both ways between Windows and Mac.
+
+> [!NOTE]
+> **Tested on a Windows laptop and a Mac mini.** Most everyday shortcuts and cross-device tasks worked as expected. Some apps handle shortcuts differently, and Windows can intercept certain key combinations before they reach the Mac.
+
+<details>
+<summary>中文简介 · 在 Windows 和 Mac 之间沿用同一套快捷键</summary>
+
+两台电脑都开启「共享剪贴板」后，在 Windows 上按 `Ctrl+C` 复制，把鼠标移到 Mac 上，按 `Ctrl+V` 就能粘贴。也可以在 Mac 上按 `Win+Shift+S` 截图，再切回 Windows 粘贴。
+
+切换应用时，两边都用 `Alt+Tab`。想找应用或文件，单按 `Win` 就能在 Windows 上打开开始菜单，在 Mac 上打开聚焦搜索。
+
+**已在 Windows 笔记本和 Mac mini 之间进行实机测试，大部分常用快捷键和跨屏操作都能正常使用。** 个别应用有自己的快捷键设置，部分组合键也可能被 Windows 提前拦截。
+
+在 Seam 命令面板搜索「WinKeys」，即可在 Mac 上[逐项配置快捷键](cmd/winkeys/README.md)。默认只转换 Seam 转发的按键。
+
+</details>
 
 ## Screenshots
 
@@ -27,6 +45,8 @@ A cross-platform peripheral routing and sharing tool built with Go, React, and M
 </p>
 
 ## Install
+
+The v0.3.2 release predates WinKeys and image sharing. To try both features, [build this branch](#development--build) for both computers.
 
 Seam is an open-source, community-signed desktop app (ad-hoc signed on macOS by default, with GitHub Build Provenance attestations and `SHA256SUMS.txt` on every release). Using the one-line installer or Homebrew clears quarantine flags automatically and verifies SHA-256 checksums.
 
@@ -111,7 +131,7 @@ Download from [GitHub Releases](https://github.com/Zhaoyikaiii/seam/releases/lat
 
 ## Shortcuts
 
-All shortcut hints in the UI automatically adapt to your operating system (`Ctrl`/`Alt` on Windows & Linux, `⌘`/`⌥` on macOS).
+These shortcuts control Seam itself. The panel shows the shortcuts for your operating system. For shortcuts in your apps, see [Windows shortcuts on a Mac](#windows-shortcuts-on-a-mac).
 
 | Windows / Linux | macOS | Action |
 | --- | --- | --- |
@@ -127,9 +147,13 @@ All shortcut hints in the UI automatically adapt to your operating system (`Ctrl
 
 ### Windows shortcuts on a Mac
 
-The macOS package loads [WinKeys](cmd/winkeys/README.md) inside the Seam process from `Seam.app/Contents/Frameworks/libSeamWinKeys.dylib`. Allow **Seam** in **System Settings → Privacy & Security → Accessibility**. WinKeys uses the same permission. Quit any older standalone copy to avoid duplicate keyboard processing. Search for **WinKeys** in the command palette on the Mac or a connected computer and select the target Mac to open settings. Only a trusted peer may request this window.
+[WinKeys](cmd/winkeys/README.md) runs inside Seam on the Mac. It translates shortcuts sent through Seam by default, so the keyboard connected directly to your Mac keeps its usual behavior.
 
-By default, only keys forwarded through Seam are translated. Use the WinKeys checklist to configure individual shortcuts, include the local keyboard, or turn off **随 Seam 启动** to prevent startup with Seam. The command still opens WinKeys manually. When a Mac advertises the integrated module, Seam bypasses its older shortcut translation to avoid mapping the same keys twice.
+1. On the Mac, allow **Seam** in **System Settings → Privacy & Security → Accessibility**. WinKeys uses the same permission. Quit any older standalone copy of WinKeys.
+2. Pair the computers and set the keyboard target to **Follow Pointer**. Enable **Shared Clipboard** on both computers to copy text and images between them.
+3. Move your pointer to the Mac and use the shortcuts below. To customize them, search for **WinKeys** in Seam’s command palette on either paired computer. The checklist opens on the Mac.
+
+You can toggle shortcuts individually, include the Mac’s own keyboard, or turn off **随 Seam 启动** to start WinKeys manually. Seam skips its older shortcut mapping when the Mac has WinKeys.
 
 | Physical keys | Result on the Mac |
 | --- | --- |
@@ -139,19 +163,26 @@ By default, only keys forwarded through Seam are translated. Use the WinKeys che
 | `Ctrl + ← / → / Backspace / Delete` | Move or delete by word using Option |
 | `Alt + Tab` or `Alt + Shift + Tab` | Switch apps forward or backward. Hold Alt (Option) and tap Tab repeatedly, then release Alt to select. |
 | Tap `Win` (or `⌘` with local mapping enabled) | Open Spotlight by default. WinKeys preserves previously saved tap actions. |
+| `Win + Shift + S` | Select a region and copy the screenshot to the clipboard. |
 | `Win + Space` / `Win + Tab` | Switch input sources or open Mission Control, respectively. |
 
 To use Stage Manager instead, select it as the tap action in WinKeys. If Control Center is unavailable, assign **Control + Option + Command + S** to Stage Manager in macOS Keyboard Shortcuts and select the custom shortcut in WinKeys.
 
 Shortcut behavior depends on the active app. In supported terminals, WinKeys preserves `Ctrl+C` for interrupt and maps `Ctrl+Shift+C` to copy by default.
 
-When packaging on a Mac, run `bash cmd/winkeys/embed.sh path/to/Seam.app` after the MyGo build and before creating the release archive. The script runs the shortcut tests, builds and signs the Swift library, signs the containing app and verifies both signatures. The macOS release workflow includes this step. Use the same Developer ID signing identity across updates. With ad hoc signatures macOS may request permission again after each rebuild. See [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
+For older builds without WinKeys, the legacy setting in `settings.json` is `"macShortcuts": { "enabled": true, "winTap": "stage_manager" }` inside `keymap`. Other legacy tap values are `"mission_control"` and `"none"`.
 
-For older Macs without the integrated module, the legacy setting in `settings.json` is `"macShortcuts": { "enabled": true, "winTap": "stage_manager" }` inside `keymap`. Other legacy tap values are `"mission_control"` and `"none"`.
+## Shared Clipboard
+
+Enable **Shared Clipboard** on both computers. With one connected Windows or macOS peer running this version, new text and images sync in both directions over the paired connection, even when the pointer stays on one screen. Paste a Mac screenshot into a Windows app that accepts images, or copy a Windows Snipping Tool capture and paste it on the Mac.
+
+Seam shares plain UTF-8 text up to 64 KiB and images up to 32 MiB as PNG (up to 33,554,432 pixels). It skips file copies. With multiple peers, cross a screen edge to select the destination. Linux and older versions retain text sharing on screen changes.
 
 ## Development & Build
 
-Requirements: **Go 1.27+**, **Node.js 22+** (Windows desktop builds use WebView2). If [Just](https://github.com/casey/just) is installed:
+Seam is built with Go, React, and MyGo. Building it requires **Go 1.27+** and **Node.js 22+**. Windows desktop builds use WebView2. On macOS, install the Xcode Command Line Tools to build WinKeys.
+
+If you have [Just](https://github.com/casey/just) installed, run the following commands from the repository root.
 
 ```powershell
 # Install Go and frontend dependencies
@@ -170,20 +201,24 @@ just build
 just check
 ```
 
-Without `just`:
+To build without `just`, run these commands on each computer. On the Mac, complete the packaging step below to include WinKeys.
 
 ```powershell
 npm --prefix frontend ci
 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 generate
 npm --prefix frontend run build
-go test -race ./...
+go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-build-command -skip-installer -skip-dmg
 ```
 
-## Shared Clipboard
+### Packaging WinKeys on macOS
 
-Enable **Shared Clipboard** on both computers. With one connected Windows or macOS peer running this version, new text and images sync in both directions over the paired connection, even when the pointer stays on one screen. For example, capture a region to the Mac clipboard with WinKeys’ `Win + Shift + S`, then use `Ctrl + V` in a Windows app that accepts images. Windows Snipping Tool captures can be pasted on the Mac too.
+`just build` and the release workflow both include WinKeys on macOS. If you built with MyGo directly on Apple Silicon, run the following command before opening Seam.
 
-Seam shares plain UTF-8 text up to 64 KiB and images up to 32 MiB as PNG (up to 33,554,432 pixels). It skips file copies. With multiple peers, cross a screen edge to select the destination. Linux and older versions retain text sharing on screen changes.
+```sh
+bash cmd/winkeys/embed.sh bin/seam/darwin-arm64/Seam.app
+```
+
+The script runs the shortcut tests, builds and signs the Swift library, signs the containing app and verifies both signatures. Use the same Developer ID signing identity across updates. With ad hoc signatures macOS may request permission again after each rebuild. See [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
 
 ## Platform Support
 
