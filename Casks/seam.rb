@@ -1,6 +1,6 @@
 cask "seam" do
-  version "0.3.1"
-  sha256 "eb5ec4743bc6644db7d5ec6d07cd482f848b80d88056648191497ed8f408c4a2"
+  version "0.3.2"
+  sha256 "0d9ed3810aec0eea667d74b2dec3768bfde70d6c7911fa905589875c8fdfec9b"
 
   url "https://github.com/Zhaoyikaiii/seam/releases/download/v#{version}/Seam-#{version}-macOS-arm64.zip"
   name "Seam"
