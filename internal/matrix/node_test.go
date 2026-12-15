@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -239,8 +240,12 @@ func TestBidirectionalSplitRoutingAndAudio(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 
-	// 4. Test live Leader sequence (Ctrl+Alt+L -> a -> t) on Windows toggles audio and syncs to Mac!
-	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'l', Mods: protocol.Control | protocol.Alt}
+	// 4. Test live Leader sequence (DefaultLeader -> a -> t) toggles audio and syncs to peer!
+	leaderMods := uint16(protocol.Control | protocol.Alt)
+	if runtime.GOOS == "darwin" {
+		leaderMods = uint16(protocol.Super | protocol.Alt)
+	}
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'l', Mods: leaderMods}
 	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'a'}
 	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 't'}
 	syncDeadline := time.Now().Add(2 * time.Second)
