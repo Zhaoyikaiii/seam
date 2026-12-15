@@ -11,11 +11,13 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"seam/internal/protocol"
 
 	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
 )
 
 const (
@@ -37,6 +39,7 @@ const (
 	cgEventOtherMouseDragged  = 27
 	cgEventTapDisabledTimeout = 0xFFFFFFFE
 
+	cgFieldMouseClickState   = 1
 	cgFieldMouseButtonNumber = 3
 	cgFieldMouseDeltaX       = 4
 	cgFieldMouseDeltaY       = 5
@@ -146,10 +149,13 @@ type darwinDesktop struct {
 	handle                          func(protocol.Event) Decision
 	capturePointer, captureKeyboard bool
 	anchor                          cgPoint
+	clicks                          macClickSequence
 	cursorHidden, cursorDetached    bool
 	observePointer                  bool
 	leaderPending                   bool
 	tap                             uintptr
+	swipeTap                        uintptr
+	captureSwipes, swiping          bool
 	runLoop                         atomic.Uintptr
 }
 
@@ -281,6 +287,10 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 		}
 	})
 	defer tp.close()
+	if tp != nil {
+		stopSwipeTap := d.installSwipeTap(loop)
+		defer stopSwipeTap()
+	}
 
 	stop := context.AfterFunc(ctx, func() {
 		if rl := d.runLoop.Load(); rl != 0 {
@@ -306,6 +316,7 @@ func (d *darwinDesktop) setPointerCapture(active bool) {
 		return
 	}
 	d.capturePointer = active
+	d.clicks = macClickSequence{}
 	if active {
 		pos, ok := d.PointerPosition()
 		if !ok {
@@ -328,7 +339,14 @@ func (d *darwinDesktop) setPointerCapture(active bool) {
 
 func (d *darwinDesktop) decide(e protocol.Event) Decision {
 	decision := d.handle(e)
+	if d.observePointer && !decision.ObservePointer {
+		d.clicks = macClickSequence{}
+	}
 	d.setPointerCapture(decision.PointerActive())
+	d.captureSwipes = decision.CaptureSwipes
+	if !d.captureSwipes {
+		d.swiping = false
+	}
 	d.observePointer = decision.ObservePointer
 	d.captureKeyboard = decision.KeyboardActive()
 	d.leaderPending = decision.LeaderPending
@@ -363,6 +381,7 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 		}
 		loc := cgEventGetLocation(event)
 		p := protocol.Point{X: int(loc.X), Y: int(loc.Y)}
+		d.clicks.moved(p)
 		if d.observePointer || p.X <= d.rect.X || p.Y <= d.rect.Y || p.X >= d.rect.X+d.rect.W-1 || p.Y >= d.rect.Y+d.rect.H-1 {
 			res := d.decide(protocol.Event{Kind: protocol.Move, Point: p, Held: eventType != cgEventMouseMoved})
 			return res.Consume || d.capturePointer
@@ -370,6 +389,7 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 		return d.capturePointer
 
 	case cgEventLeftMouseDown, cgEventLeftMouseUp, cgEventRightMouseDown, cgEventRightMouseUp, cgEventOtherMouseDown, cgEventOtherMouseUp:
+		d.clicks = macClickSequence{}
 		wasActive := d.capturePointer
 		if !wasActive && !d.observePointer {
 			return false
@@ -432,6 +452,54 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 	return false
 }
 
+// Windows sends individual button transitions. AppKit expects the same
+// click count on both halves of each click in a multi-click sequence.
+type macClickSequence struct {
+	button   uint16
+	pos      protocol.Point
+	pressed  time.Time
+	released bool
+	count    int64
+}
+
+func (s *macClickSequence) moved(p protocol.Point) {
+	// Allow small hand movements but break the sequence after a drag,
+	// even if the pointer later comes back to the original spot.
+	const slop = 4
+	dx, dy := p.X-s.pos.X, p.Y-s.pos.Y
+	if dx < -slop || dx > slop || dy < -slop || dy > slop {
+		s.pressed = time.Time{}
+	}
+}
+
+func (s *macClickSequence) buttonEvent(id uint16, down bool, p protocol.Point, now time.Time) int64 {
+	s.moved(p)
+	if !down {
+		if id != s.button {
+			return 1
+		}
+		s.released = true
+		return s.count
+	}
+	count := int64(1)
+	if s.released && id == s.button && !s.pressed.IsZero() {
+		// The CLI may run without AppKit. The desktop app follows the
+		// system setting, including changes made while Seam is running.
+		interval := 500 * time.Millisecond
+		if cls := objc.GetClass("NSEvent"); cls != 0 {
+			seconds := objc.Send[float64](objc.ID(cls), objc.RegisterName("doubleClickInterval"))
+			if seconds > 0 {
+				interval = time.Duration(seconds * float64(time.Second))
+			}
+		}
+		if now.Sub(s.pressed) <= interval {
+			count = s.count + 1
+		}
+	}
+	*s = macClickSequence{button: id, pos: p, pressed: now, count: count}
+	return count
+}
+
 func (d *darwinDesktop) Inject(e protocol.Event) error {
 	post := func(ev uintptr) {
 		if ev == 0 {
@@ -458,10 +526,13 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 			e.Y += current.Y
 		}
 		clamped := d.rect.Clamp(e.Point)
+		d.clicks.moved(clamped)
 		pos := cgPoint{X: float64(clamped.X), Y: float64(clamped.Y)}
 		cgWarpMouseCursorPosition(pos)
 		post(cgEventCreateMouseEvent(0, cgEventMouseMoved, pos, 0))
 	case protocol.ButtonDown, protocol.ButtonUp:
+		d.mu.Lock()
+		defer d.mu.Unlock()
 		current, ok := d.PointerPosition()
 		if !ok {
 			return errors.New("cannot read macOS cursor position")
@@ -489,7 +560,13 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 				etype = cgEventOtherMouseDown
 			}
 		}
-		post(cgEventCreateMouseEvent(0, etype, pos, btn))
+		ev := cgEventCreateMouseEvent(0, etype, pos, btn)
+		if ev == 0 {
+			return errors.New("cannot create macOS mouse button event")
+		}
+		count := d.clicks.buttonEvent(e.ID, down, current, time.Now())
+		cgEventSetIntegerValueField(ev, cgFieldMouseClickState, count)
+		post(ev)
 	case protocol.Wheel:
 		dy := int32(e.Y / 120)
 		if dy == 0 && e.Y != 0 {

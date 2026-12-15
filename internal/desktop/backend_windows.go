@@ -58,7 +58,6 @@ type winDesktop struct {
 	leaderPending                   bool
 	warpPending                     bool
 	warp                            protocol.Point
-	anchor                          protocol.Point
 	keys                            [256]bool
 	forwarded                       [256]uint16
 	blockedKey                      [256]bool
@@ -229,7 +228,6 @@ func (d *winDesktop) decide(e protocol.Event) Decision {
 	}
 	if d.capturePointer && !nextPtr {
 		d.scroll = twoFingerScroll{}
-		d.warpPending = false
 		d.blockedButton = d.buttons
 		clear(d.buttons[:])
 		d.buttonCount = 0
@@ -240,18 +238,15 @@ func (d *winDesktop) decide(e protocol.Event) Decision {
 		clear(d.forwarded[:])
 		d.keyCount = 0
 	}
-	if !d.capturePointer && nextPtr {
-		d.anchor = d.rect.Center()
-		d.warp, d.warpPending = d.anchor, true
-	}
 	d.capturePointer = nextPtr
 	d.observePointer = decision.ObservePointer
 	d.captureKeyboard = nextKey
 	d.leaderPending = decision.LeaderPending
-	if decision.Warp {
+	if nextPtr {
+		// A previous return warp may still be queued on a fast recross.
+		d.warpPending = false
+	} else if decision.Warp {
 		d.warp, d.warpPending = decision.Point, true
-	}
-	if d.warpPending {
 		postThreadMessage.Call(uintptr(d.thread.Load()), wmWarp, 0, 0)
 	}
 	return decision
@@ -289,8 +284,10 @@ func (d *winDesktop) mouseEvent(message uintptr, mouse *hookMouse) bool {
 	case 0x200:
 		p := protocol.Point{X: int(mouse.point.x), Y: int(mouse.point.y)}
 		if d.capturePointer {
-			if !d.warpPending && p != d.anchor {
-				d.decide(protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: p.X - d.anchor.X, Y: p.Y - d.anchor.Y}})
+			// The hook sees the proposed position before Windows moves the
+			// cursor. Swallowing it leaves the last visible position intact.
+			if pos, ok := d.PointerPosition(); ok && p != pos {
+				d.decide(protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: p.X - pos.X, Y: p.Y - pos.Y}})
 			}
 		} else {
 			edge := p.X <= d.rect.X || p.Y <= d.rect.Y || p.X >= d.rect.X+d.rect.W-1 || p.Y >= d.rect.Y+d.rect.H-1

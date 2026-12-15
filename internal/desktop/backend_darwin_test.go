@@ -3,13 +3,94 @@
 package desktop
 
 import (
+	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"seam/internal/protocol"
 
 	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
 )
+
+func TestMacReceivesWindowsDoubleClick(t *testing.T) {
+	if err := loadDarwinFrameworks(); err != nil {
+		t.Fatal(err)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY); err != nil {
+		t.Fatal(err)
+	}
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(objc.RegisterName("new"))
+	defer pool.Send(objc.RegisterName("drain"))
+	appEvent := objc.ID(objc.GetClass("NSEvent"))
+	// Inspect the event AppKit would receive without posting a real click.
+	oldPost, oldLocation := cgEventPost, cgEventGetLocation
+	t.Cleanup(func() { cgEventPost, cgEventGetLocation = oldPost, oldLocation })
+	cursor := cgPoint{120, 300}
+	cgEventGetLocation = func(uintptr) cgPoint { return cursor }
+	var counts []int64
+	cgEventPost = func(_ uint32, event uintptr) {
+		native := appEvent.Send(objc.RegisterName("eventWithCGEvent:"), event)
+		counts = append(counts, objc.Send[int64](native, objc.RegisterName("clickCount")))
+	}
+	var d darwinDesktop
+	click := func(id uint16) {
+		t.Helper()
+		for _, kind := range []protocol.Kind{protocol.ButtonDown, protocol.ButtonUp} {
+			if err := d.Inject(protocol.Event{Kind: kind, ID: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	click(1)
+	cursor.X++
+	click(1)
+	click(1)
+	cursor.Y += 40
+	click(1)
+	click(3)
+	click(1)
+	d.handle = func(protocol.Event) Decision { return Decision{ObservePointer: true} }
+	local := cgEventCreateMouseEvent(0, cgEventLeftMouseDown, cursor, 0)
+	if local == 0 {
+		t.Fatal("cannot create a local click")
+	}
+	defer cfRelease(local)
+	d.handleTap(cgEventLeftMouseDown, local)
+	click(1)
+	if want := []int64{1, 1, 2, 2, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1}; !slices.Equal(counts, want) {
+		t.Fatalf("AppKit clickCount = %v, want %v", counts, want)
+	}
+	t.Logf("AppKit clickCount = %v", counts)
+}
+
+func TestMacClickSequenceExpires(t *testing.T) {
+	var seq macClickSequence
+	p := protocol.Point{X: 40, Y: 60}
+	now := time.Now()
+	click := func(want int64) {
+		t.Helper()
+		for _, down := range []bool{true, false} {
+			if got := seq.buttonEvent(1, down, p, now); got != want {
+				t.Fatalf("down=%v count=%d, want %d", down, got, want)
+			}
+		}
+	}
+	click(1)
+	now = now.Add(time.Minute)
+	click(1)
+	click(2)
+	seq.moved(protocol.Point{X: 160, Y: 60})
+	seq.moved(p)
+	click(1)
+	seq.buttonEvent(1, true, p, now)
+	seq.moved(protocol.Point{X: 40, Y: 80})
+	seq.buttonEvent(1, false, p, now)
+	click(1)
+}
 
 func TestWinTabReleasesMacAppSwitcher(t *testing.T) {
 	if err := loadDarwinFrameworks(); err != nil {

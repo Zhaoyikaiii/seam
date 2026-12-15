@@ -150,6 +150,14 @@ func TestPointerPinnedWithoutEnterAndLateInput(t *testing.T) {
 	if e, wake := node.receivePointer(peer, delta, false); wake || e.Kind != 0 {
 		t.Fatalf("late delta moved the inactive screen: %+v", e)
 	}
+	swipe := protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureActionMissionControl}
+	if e, wake := node.receivePointer(peer, swipe, false); wake || e.Kind != 0 {
+		t.Fatal("late swipe ran on the inactive screen")
+	}
+	node.routing.Pointer.Target = "win"
+	if e, _ := node.receivePointer(peer, swipe, false); e != swipe {
+		t.Fatal("valid swipe did not reach the focused screen")
+	}
 }
 
 func TestGestureFollowsScreenWithoutMovingPointer(t *testing.T) {

@@ -37,6 +37,39 @@ func TestWinTabForwardsModifierRelease(t *testing.T) {
 	}
 }
 
+func TestWinPointerStaysAtDeparture(t *testing.T) {
+	for _, start := range []protocol.Event{
+		{Kind: protocol.Move, Point: protocol.Point{X: 381, Y: 0}}, // Windows mouse crossed the top edge
+		{Kind: protocol.Check}, // Mac trackpad moved the shared pointer off Windows
+	} {
+		decision := Decision{CapturePointer: true}
+		d := winDesktop{
+			rect:   protocol.Rect{W: 1920, H: 1080},
+			handle: func(protocol.Event) Decision { return decision },
+		}
+		d.decide(start)
+		if !d.capturePointer || d.warpPending {
+			t.Fatalf("capture on %v must leave the OS cursor in place, pending warp to %+v", start.Kind, d.warp)
+		}
+		decision = Decision{}
+		d.decide(protocol.Event{Kind: protocol.Check})
+		if d.capturePointer || d.warpPending {
+			t.Fatal("releasing capture moved the cursor")
+		}
+		// Legacy peers can still request a specific return point.
+		decision = Decision{Warp: true, Point: protocol.Point{X: 712, Y: 1}}
+		d.decide(protocol.Event{Kind: protocol.Check})
+		if !d.warpPending || d.warp != decision.Point {
+			t.Fatalf("return crossing lost its landing position: %+v", d.warp)
+		}
+		decision = Decision{CapturePointer: true}
+		d.decide(start)
+		if d.warpPending {
+			t.Fatal("queued return warp survived a new crossing")
+		}
+	}
+}
+
 func TestObserveLocalPointer(t *testing.T) {
 	var events []protocol.Event
 	consume := false

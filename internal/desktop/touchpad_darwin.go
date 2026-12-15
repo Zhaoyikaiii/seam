@@ -84,7 +84,7 @@ func initMultitouch() bool {
 
 		mtCallbackPtr = purego.NewCallback(func(_ uintptr, data *mtTouch, nFingers int32, _ float64, _ int32) int32 {
 			tp := activeDarwinTouchpad.Load()
-			if tp == nil || data == nil || nFingers < 0 || nFingers > 32 {
+			if tp == nil || nFingers < 0 || nFingers > 32 || (nFingers > 0 && data == nil) {
 				return 0
 			}
 			var contacts []TouchContact

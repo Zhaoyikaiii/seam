@@ -160,6 +160,11 @@ func (n *Node) receivePointer(p *remotePeer, e protocol.Event, keysHeld bool) (p
 		c.button(source, e)
 		return e, false
 	case protocol.Gesture:
+		// A swipe queued just before a crossing must not run on the
+		// previous screen once the cursor has left it.
+		if !n.routing.Gestures.Enabled || n.effectivePointerTargetLocked() != n.localName {
+			return protocol.Event{}, false
+		}
 		return e, false
 	}
 	// A fixed, single-source target uses native relative injection. For
