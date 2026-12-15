@@ -785,6 +785,89 @@ func TestProportionalScreenRectsEdgeCrossing(t *testing.T) {
 	}
 }
 
+func TestCrossDeviceTouchpadGestureRouting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	winCRT, winKey, winPins := makeCert(t, "windows")
+	macCRT, macKey, macPins := makeCert(t, "macbook")
+	srvTLS, err := transport.ServerConfig(winCRT, winKey, macPins, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliTLS, err := transport.ClientConfig(macCRT, macKey, winPins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	layout := share.Layout{
+		Primary: "windows",
+		Screens: map[string]share.Cell{"windows": {Column: 0}, "macbook": {Column: 1}},
+	}
+	winDev, macDev := newFakeDesktop(), newFakeDesktop()
+	logger := log.New(io.Discard, "", 0)
+
+	winNode := NewNode(Options{
+		LocalName: "windows", Layout: layout, Routing: DefaultRouting("windows", "macbook"),
+		Device: winDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+	macNode := NewNode(Options{
+		LocalName: "macbook", Layout: layout, Routing: DefaultRouting("macbook", "windows"),
+		Device: macDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- winNode.Serve(ctx, tls.NewListener(listener, srvTLS)) }()
+	cliCtx, cliCancel := context.WithCancel(ctx)
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- macNode.Connect(cliCtx, listener.Addr().String(), cliTLS, false) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for !winNode.Snapshot().Peers["macbook"].Connected || !macNode.Snapshot().Peers["windows"].Connected {
+		if time.Now().After(deadline) {
+			t.Fatal("peers failed to connect")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 1. Move pointer onto Mac (cross right edge of Windows), then 3-finger swipe UP on Windows touchpad -> Mac receives Mission Control!
+	winDev.events <- protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 1919, Y: 540}}
+	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool { return e.Kind == protocol.Move })
+
+	winDev.events <- protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureSwipeUp3, Local: true}
+	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.Gesture && e.Key == protocol.GestureActionMissionControl
+	})
+
+	// 2. Customize SwipeUp3 -> switch_app, move pointer back to Windows, then 3-finger swipe UP on Mac touchpad -> Windows receives SwitchApp!
+	r := winNode.Snapshot().Routing
+	r.Gestures.SwipeUp3 = "switch_app"
+	r.Pointer.Target = "windows"
+	winNode.SetRouting(r)
+	syncDeadline := time.Now().Add(2 * time.Second)
+	for macNode.Snapshot().Routing.Gestures.SwipeUp3 != "switch_app" || macNode.Snapshot().PointerFocus != "windows" {
+		if time.Now().After(syncDeadline) {
+			t.Fatalf("gesture config / focus never synced to mac: %+v", macNode.Snapshot())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	macDev.events <- protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureSwipeUp3, Local: true}
+	waitEvent(t, ctx, winDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.Gesture && e.Key == protocol.GestureActionSwitchApp
+	})
+
+	cliCancel()
+	<-cliDone
+	cancel()
+	<-srvDone
+}
+
 func waitEvent(t *testing.T, ctx context.Context, ch <-chan protocol.Event, match func(protocol.Event) bool) protocol.Event {
 	t.Helper()
 	for {

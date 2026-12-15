@@ -61,6 +61,7 @@ type winDesktop struct {
 	buttons               [6]bool
 	blockedButton         [6]bool
 	keyCount, buttonCount int
+	touchpad              *winTouchpad
 }
 
 type winPoint struct{ x, y int32 }
@@ -165,6 +166,13 @@ func (d *winDesktop) Capture(ctx context.Context, handle func(protocol.Event) De
 		return winError("install mouse hook", err)
 	}
 	defer unhook.Call(mouseHook)
+	d.touchpad = openWinTouchpad(module, func(gesture uint16) {
+		d.decide(protocol.Event{Kind: protocol.Gesture, Key: gesture, Local: true})
+	})
+	defer func() {
+		d.touchpad.close()
+		d.touchpad = nil
+	}()
 	stop := context.AfterFunc(ctx, func() { postThreadMessage.Call(thread, wmQuit, 0, 0) })
 	defer stop()
 	defer func() {
@@ -186,6 +194,8 @@ func (d *winDesktop) Capture(ctx context.Context, handle func(protocol.Event) De
 			d.decide(protocol.Event{Kind: protocol.Check})
 		case wmWarp:
 			d.applyWarp()
+		default:
+			dispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 		}
 	}
 }
@@ -410,6 +420,8 @@ func (d *winDesktop) Inject(e protocol.Event) error {
 		return injectMouse(d.rect, protocol.Point{}, flag, data, false)
 	case protocol.KeyDown, protocol.KeyUp, protocol.KeyRepeat:
 		return d.injectKey(e)
+	case protocol.Gesture:
+		return injectWinGesture(e.Key)
 	}
 	return nil
 }

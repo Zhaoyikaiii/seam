@@ -403,6 +403,7 @@ func (n *Node) ApplyPreset(id string) (RoutingState, bool) {
 		Pointer:  found.Pointer,
 		Keyboard: found.Keyboard,
 		Audio:    found.Audio,
+		Gestures: n.routing.Gestures,
 		PresetID: found.ID,
 		Revision: n.routing.Revision + 1,
 	}
@@ -1273,6 +1274,11 @@ func (n *Node) handleInput(e protocol.Event) desktop.Decision {
 		}
 	}
 
+	// Multi-touch touchpad gestures always follow the active pointer focus.
+	if e.Kind == protocol.Gesture {
+		return n.handleGestureLocked(e)
+	}
+
 	// Non-hotkey local events pass straight through.
 	if e.Local {
 		return n.decisionLocked()
@@ -1297,6 +1303,7 @@ func (n *Node) executeActionLocked(b KeyBinding) desktop.Decision {
 					Pointer:  p.Pointer,
 					Keyboard: p.Keyboard,
 					Audio:    p.Audio,
+					Gestures: n.routing.Gestures,
 					PresetID: p.ID,
 					Revision: n.routing.Revision + 1,
 				}, true)
@@ -1390,6 +1397,60 @@ func (n *Node) reclaimAllLocked() desktop.Decision {
 	d.Warp = true
 	d.Point = n.restorePos
 	return d
+}
+
+func gestureActionCode(name string) uint16 {
+	switch name {
+	case "mission_control":
+		return protocol.GestureActionMissionControl
+	case "show_desktop":
+		return protocol.GestureActionShowDesktop
+	case "app_expose":
+		return protocol.GestureActionAppExpose
+	case "switch_app":
+		return protocol.GestureActionSwitchApp
+	case "space_prev":
+		return protocol.GestureActionSpacePrev
+	case "space_next":
+		return protocol.GestureActionSpaceNext
+	default:
+		return protocol.GestureActionNone
+	}
+}
+
+func (n *Node) handleGestureLocked(e protocol.Event) desktop.Decision {
+	cfg := n.routing.Gestures
+	if !cfg.Enabled {
+		return n.decisionLocked()
+	}
+	var actionName string
+	switch e.Key {
+	case protocol.GestureSwipeUp3, protocol.GestureSwipeUp4:
+		actionName = cfg.SwipeUp3
+	case protocol.GestureSwipeDown3, protocol.GestureSwipeDown4:
+		actionName = cfg.SwipeDown3
+	case protocol.GestureSwipeLeft3, protocol.GestureSwipeLeft4:
+		actionName = cfg.SwipeLeft3
+	case protocol.GestureSwipeRight3, protocol.GestureSwipeRight4:
+		actionName = cfg.SwipeRight3
+	}
+	action := gestureActionCode(actionName)
+	if action == protocol.GestureActionNone {
+		return n.decisionLocked()
+	}
+
+	target := n.effectivePointerTargetLocked()
+	if target == n.localName {
+		if cfg.HandleLocal && n.device != nil {
+			dev := n.device
+			go func() { _ = dev.Inject(protocol.Event{Kind: protocol.Gesture, Key: action}) }()
+		}
+		return n.decisionLocked()
+	}
+	if peer := n.peers[target]; peer != nil {
+		peer.queue.pushInput(codePointer, encodeEventBody(protocol.Event{Kind: protocol.Gesture, Key: action}))
+	}
+	return n.decisionLocked()
 }
 
 func (n *Node) handlePointerLocked(e protocol.Event) desktop.Decision {

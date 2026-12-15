@@ -250,6 +250,11 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 	cfRunLoopAddSource(loop, source, cfRunLoopCommonModes)
 	cgEventTapEnable(tap, true)
 
+	tp := openDarwinTouchpad(func(gesture uint16) {
+		d.decide(protocol.Event{Kind: protocol.Gesture, Key: gesture, Local: true})
+	})
+	defer tp.close()
+
 	// Apply initial capture state immediately in case routing is already active.
 	d.decide(protocol.Event{Kind: protocol.Check})
 
@@ -454,6 +459,8 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 			}
 			post(ev)
 		}
+	case protocol.Gesture:
+		return injectDarwinGesture(e.Key, post)
 	}
 	return nil
 }

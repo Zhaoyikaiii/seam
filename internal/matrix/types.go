@@ -34,10 +34,34 @@ type AudioRoute struct {
 	MuteSource bool     `json:"muteSource"`
 }
 
+// GestureConfig maps multi-touch touchpad swipes to cross-OS semantic actions
+// (e.g. macOS Mission Control <-> Windows Task View / App Switcher).
+type GestureConfig struct {
+	Enabled     bool   `json:"enabled"`
+	HandleLocal bool   `json:"handleLocal"`
+	SwipeUp3    string `json:"swipeUp3"`
+	SwipeDown3  string `json:"swipeDown3"`
+	SwipeLeft3  string `json:"swipeLeft3"`
+	SwipeRight3 string `json:"swipeRight3"`
+}
+
+// DefaultGestures returns practical cross-OS 3-finger gesture defaults.
+func DefaultGestures() GestureConfig {
+	return GestureConfig{
+		Enabled:     true,
+		HandleLocal: false,
+		SwipeUp3:    "mission_control",
+		SwipeDown3:  "show_desktop",
+		SwipeLeft3:  "space_next",
+		SwipeRight3: "space_prev",
+	}
+}
+
 type RoutingState struct {
 	Pointer  PointerRoute  `json:"pointer"`
 	Keyboard KeyboardRoute `json:"keyboard"`
 	Audio    AudioRoute    `json:"audio"`
+	Gestures GestureConfig `json:"gestures"`
 	PresetID string        `json:"presetId"`
 	Revision uint64        `json:"revision"`
 }
@@ -181,6 +205,7 @@ func DefaultRouting(localName, remoteName string) RoutingState {
 			Target:     localName,
 			MuteSource: true,
 		},
+		Gestures: DefaultGestures(),
 		PresetID: "hybrid",
 		Revision: 1,
 	}

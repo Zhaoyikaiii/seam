@@ -33,6 +33,30 @@ const (
 	Leave
 	Reset
 	Check
+	Gesture
+)
+
+// Raw multi-touch gesture IDs emitted by local touchpad capture backends.
+const (
+	GestureSwipeUp3    uint16 = 1
+	GestureSwipeDown3  uint16 = 2
+	GestureSwipeLeft3  uint16 = 3
+	GestureSwipeRight3 uint16 = 4
+	GestureSwipeUp4    uint16 = 5
+	GestureSwipeDown4  uint16 = 6
+	GestureSwipeLeft4  uint16 = 7
+	GestureSwipeRight4 uint16 = 8
+)
+
+// Semantic gesture action IDs injected into target OS backends.
+const (
+	GestureActionNone           uint16 = 0
+	GestureActionMissionControl uint16 = 100
+	GestureActionShowDesktop    uint16 = 101
+	GestureActionAppExpose      uint16 = 102
+	GestureActionSwitchApp      uint16 = 103
+	GestureActionSpacePrev      uint16 = 104
+	GestureActionSpaceNext      uint16 = 105
 )
 
 const (
@@ -109,6 +133,10 @@ func AppendEvent(dst []byte, e Event, minor uint16) []byte {
 		return Frame(dst, "CINN", b[:10])
 	case Leave:
 		return Frame(dst, "COUT", nil)
+	case Gesture:
+		BE.PutUint16(b[:], e.Key)
+		BE.PutUint16(b[2:], e.Mods)
+		return Frame(dst, "DMGS", b[:4])
 	}
 	return dst
 }
@@ -164,6 +192,11 @@ func ParseEvent(code string, b []byte, minor uint16) (Event, bool, error) {
 			return bad()
 		}
 		return Event{Kind: Leave}, true, nil
+	case "DMGS":
+		if len(b) != 4 {
+			return bad()
+		}
+		return Event{Kind: Gesture, Key: BE.Uint16(b), Mods: BE.Uint16(b[2:])}, true, nil
 	}
 	return Event{}, false, nil
 }

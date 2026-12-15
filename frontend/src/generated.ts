@@ -69,6 +69,15 @@ export interface DiscoveredDevice {
   connecting: boolean;
 }
 
+export interface GestureConfig {
+  enabled: boolean;
+  handleLocal: boolean;
+  swipeUp3: string;
+  swipeDown3: string;
+  swipeLeft3: string;
+  swipeRight3: string;
+}
+
 export interface KeyBinding {
   id: string;
   label: string;
@@ -150,6 +159,7 @@ export interface RoutingState {
   pointer: PointerRoute;
   keyboard: KeyboardRoute;
   audio: AudioRoute;
+  gestures: GestureConfig;
   presetId: string;
   revision: number;
 }

@@ -176,6 +176,10 @@ func (cfg *Config) clean() error {
 	if cfg.Routing.Audio.Sources == nil {
 		cfg.Routing.Audio.Sources = []string{}
 	}
+	if cfg.Routing.Gestures.SwipeUp3 == "" && cfg.Routing.Gestures.SwipeDown3 == "" &&
+		cfg.Routing.Gestures.SwipeLeft3 == "" && cfg.Routing.Gestures.SwipeRight3 == "" {
+		cfg.Routing.Gestures = matrix.DefaultGestures()
+	}
 	if len(cfg.Presets) == 0 {
 		cfg.Presets = matrix.DefaultPresets(local, remote)
 	}

@@ -839,6 +839,7 @@ func (c *Controller) ApplyPreset(id string) (matrix.RoutingState, error) {
 	if node == nil {
 		next := matrix.RoutingState{
 			Pointer: preset.Pointer, Keyboard: preset.Keyboard, Audio: preset.Audio,
+			Gestures: c.config.Routing.Gestures,
 			PresetID: preset.ID, Revision: c.config.Routing.Revision + 1,
 		}
 		c.config.Routing = next.Clone()

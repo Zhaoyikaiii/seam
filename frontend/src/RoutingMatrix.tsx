@@ -1,8 +1,8 @@
 import {
-  Check, Keyboard, Laptop, Monitor, MousePointer2,
+  Check, Hand, Keyboard, Laptop, Monitor, MousePointer2,
   Pencil, Plus, RefreshCw, Trash2, Volume2, VolumeX,
 } from "lucide-react";
-import type { Keymap, Preset, RoutingState, Status } from "./generated";
+import type { GestureConfig, Keymap, Preset, RoutingState, Status } from "./generated";
 import { Keys } from "./CommandPalette";
 import { useI18n, type TranslationKey } from "./i18n";
 import { formatBindingKeys } from "./KeymapEditor";
@@ -77,6 +77,28 @@ export function RoutingMatrix({
   const audioLevelPct = Math.round(Math.min(1, Math.max(0, status.audio.level)) * 100);
   const pointerTarget = routing.pointer.target || "edge";
   const keyboardSource = routing.keyboard.source || "any";
+  const gestures: GestureConfig = routing.gestures ?? {
+    enabled: true,
+    handleLocal: false,
+    swipeUp3: "mission_control",
+    swipeDown3: "show_desktop",
+    swipeLeft3: "space_next",
+    swipeRight3: "space_prev",
+  };
+
+  const gestureOptions: Array<{ value: string; labelKey: TranslationKey }> = [
+    { value: "mission_control", labelKey: "matrix.gestureAct.mission_control" },
+    { value: "switch_app", labelKey: "matrix.gestureAct.switch_app" },
+    { value: "show_desktop", labelKey: "matrix.gestureAct.show_desktop" },
+    { value: "app_expose", labelKey: "matrix.gestureAct.app_expose" },
+    { value: "space_next", labelKey: "matrix.gestureAct.space_next" },
+    { value: "space_prev", labelKey: "matrix.gestureAct.space_prev" },
+    { value: "none", labelKey: "matrix.gestureAct.none" },
+  ];
+
+  function updateGestures(patch: Partial<GestureConfig>) {
+    update({ gestures: { ...gestures, ...patch } });
+  }
 
   return (
     <div className="matrix-view">
@@ -304,6 +326,80 @@ export function RoutingMatrix({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Row 4: Cross-OS Multi-Finger Touchpad Gestures */}
+        <div className="channel-row compact-row">
+          <div className="channel-head">
+            <div className="channel-identity">
+              <span className={`channel-icon ${gestures.enabled ? "audio-on" : ""}`}>
+                <Hand size={14} />
+              </span>
+              <div>
+                <div className="channel-title-line">
+                  <h3>{t("matrix.gestureTitle")}</h3>
+                  <span className={`live-focus-pill ${gestures.enabled ? "green" : ""}`}>
+                    {gestures.enabled ? t("matrix.gestureOn") : t("matrix.gestureOff")}
+                  </span>
+                </div>
+                <p>{t("matrix.gestureDesc")}</p>
+              </div>
+            </div>
+            <div className="audio-head-controls">
+              {gestures.enabled && (
+                <label className="mute-inline" title={t("matrix.gestureLocalTip")}>
+                  <input
+                    type="checkbox"
+                    checked={gestures.handleLocal}
+                    onChange={(e) => updateGestures({ handleLocal: e.target.checked })}
+                  />
+                  <span>{t("matrix.gestureLocal")}</span>
+                </label>
+              )}
+              <button
+                className="switch"
+                type="button"
+                role="switch"
+                aria-label={t("matrix.gestureTitle")}
+                aria-checked={gestures.enabled}
+                onClick={() => updateGestures({ enabled: !gestures.enabled })}
+              >
+                <span />
+              </button>
+            </div>
+          </div>
+
+          {gestures.enabled && (
+            <>
+              <div className="gesture-grid">
+                {(
+                  [
+                    ["swipeUp3", "matrix.gestureUp"],
+                    ["swipeDown3", "matrix.gestureDown"],
+                    ["swipeLeft3", "matrix.gestureLeft"],
+                    ["swipeRight3", "matrix.gestureRight"],
+                  ] as const
+                ).map(([field, labelKey]) => (
+                  <label key={field} className="gesture-slot">
+                    <span>{t(labelKey)}</span>
+                    <select
+                      className="compact-select"
+                      aria-label={t(labelKey)}
+                      value={gestures[field] || "none"}
+                      onChange={(e) => updateGestures({ [field]: e.target.value })}
+                    >
+                      {gestureOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(opt.labelKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+              <p className="gesture-tip">{t("matrix.gestureHint")}</p>
+            </>
+          )}
         </div>
       </section>
 
