@@ -30,13 +30,14 @@ import (
 )
 
 type DeviceStatus struct {
-	OS           string `json:"os"`
+	WinKeys      bool    `json:"winKeys"`
+	OS           string  `json:"os"`
 	RTTMillis    float64 `json:"rttMs"`
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	AudioCapture bool   `json:"audioCapture"`
-	AudioRender  bool   `json:"audioRender"`
-	Protocol     uint16 `json:"protocol"`
+	Width        int     `json:"width"`
+	Height       int     `json:"height"`
+	AudioCapture bool    `json:"audioCapture"`
+	AudioRender  bool    `json:"audioRender"`
+	Protocol     uint16  `json:"protocol"`
 }
 
 type DiscoveredDevice struct {
@@ -75,22 +76,22 @@ type Record struct {
 }
 
 type Status struct {
-	Phase         string                  `json:"phase"`
-	Focus         string                  `json:"focus"`
-	ActivePointer string                  `json:"activePointer"`
-	KeyboardFocus string                  `json:"keyboardFocus"`
-	Error         string                  `json:"error"`
-	Address       string                  `json:"address"`
-	ListenPort    int                     `json:"listenPort"`
-	Protocol      uint16                  `json:"protocol"`
-	LocalName     string                  `json:"localName"`
-	LocalOS       string                  `json:"localOs"`
-	Local         DeviceStatus            `json:"local"`
-	Peers         map[string]DeviceStatus `json:"peers"`
-	Discovered    []DiscoveredDevice      `json:"discovered"`
-	Pending       []PendingPair           `json:"pending"`
-	Outgoing      *OutgoingPair           `json:"outgoing"`
-	Recovery      *LinkRecovery           `json:"recovery"`
+	Phase          string                  `json:"phase"`
+	Focus          string                  `json:"focus"`
+	ActivePointer  string                  `json:"activePointer"`
+	KeyboardFocus  string                  `json:"keyboardFocus"`
+	Error          string                  `json:"error"`
+	Address        string                  `json:"address"`
+	ListenPort     int                     `json:"listenPort"`
+	Protocol       uint16                  `json:"protocol"`
+	LocalName      string                  `json:"localName"`
+	LocalOS        string                  `json:"localOs"`
+	Local          DeviceStatus            `json:"local"`
+	Peers          map[string]DeviceStatus `json:"peers"`
+	Discovered     []DiscoveredDevice      `json:"discovered"`
+	Pending        []PendingPair           `json:"pending"`
+	Outgoing       *OutgoingPair           `json:"outgoing"`
+	Recovery       *LinkRecovery           `json:"recovery"`
 	Routing        matrix.RoutingState     `json:"routing"`
 	Layout         share.Layout            `json:"layout"`
 	ActiveLayoutID string                  `json:"activeLayoutId"`
@@ -113,6 +114,8 @@ type pendingEntry struct {
 }
 
 type Controller struct {
+	winKeys             func(int32)
+	lastWinKeys         time.Time
 	mu                  sync.Mutex
 	dir, cert, key, pin string
 	ips                 []string
@@ -151,27 +154,29 @@ func Open(dir string) (*Controller, error) {
 	caps := audio.Probe()
 	local := cfg.localName()
 	c := &Controller{
-		dir: dir, cert: cert, key: key, pin: pin, ips: addresses(), config: cfg,
+		winKeys: loadWinKeys(),
+		dir:     dir, cert: cert, key: key, pin: pin, ips: addresses(), config: cfg,
 		pending: make(map[string]*pendingEntry),
 		status: Status{
-			Phase:         "listening",
-			Focus:         local,
-			KeyboardFocus: local,
-			LocalName:     local,
-			LocalOS:       runtime.GOOS,
-			Local:         DeviceStatus{OS: runtime.GOOS, AudioCapture: caps.Capture, AudioRender: caps.Render},
-			Peers:         make(map[string]DeviceStatus),
+			Phase:          "listening",
+			Focus:          local,
+			KeyboardFocus:  local,
+			LocalName:      local,
+			LocalOS:        runtime.GOOS,
+			Local:          DeviceStatus{OS: runtime.GOOS, AudioCapture: caps.Capture, AudioRender: caps.Render},
+			Peers:          make(map[string]DeviceStatus),
 			Discovered:     []DiscoveredDevice{},
 			Pending:        []PendingPair{},
 			Routing:        cfg.Routing.Clone(),
 			Layout:         matrix.CloneLayout(cfg.Layout),
 			ActiveLayoutID: cfg.ActiveLayoutID,
 			Audio:          matrix.AudioMetrics{Note: caps.Note},
-			Records:       []Record{},
+			Records:        []Record{},
 		},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.bgCancel, c.bgDone = cancel, make(chan struct{})
+	c.status.Local.WinKeys = c.winKeys != nil
 	go c.runBackground(ctx, desktop.Open, time.Second)
 	return c, nil
 }
@@ -264,7 +269,8 @@ func (c *Controller) serveDesktop(parent context.Context, device desktop.Desktop
 
 	bounds := device.Bounds()
 	c.status.Local = DeviceStatus{
-		OS: runtime.GOOS, Width: bounds.W, Height: bounds.H,
+		WinKeys: c.winKeys != nil,
+		OS:      runtime.GOOS, Width: bounds.W, Height: bounds.H,
 		AudioCapture: caps.Capture, AudioRender: caps.Render, Protocol: matrix.ProtocolVersion,
 	}
 	if c.syncDeviceResolutionLocked(localName, bounds.W, bounds.H) {
@@ -286,6 +292,7 @@ func (c *Controller) serveDesktop(parent context.Context, device desktop.Desktop
 		Logger:         logger,
 		Authorizer:     c.authorizeIncoming,
 		Observer: matrix.Observer{
+			OnWinKeys: c.winKeysHandler(),
 			OnPeer:    c.onPeer,
 			OnRouting: c.onRouting,
 			OnLayout:  c.onLayout,
@@ -460,6 +467,7 @@ func (c *Controller) Status() Status {
 			}
 			connectedNames[name] = true
 			peers[name] = DeviceStatus{
+				WinKeys:      p.WinKeys,
 				OS:           p.OS,
 				RTTMillis:    p.RTTMillis,
 				Width:        p.Width,
@@ -967,18 +975,23 @@ func (c *Controller) SavePresets(presets []matrix.Preset) error {
 	return nil
 }
 
-// SaveKeymap persists the Leader key and custom command bindings and applies them live.
+// SaveKeymap persists the keyboard preferences and applies them live.
 func (c *Controller) SaveKeymap(km matrix.Keymap) (matrix.Keymap, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	clean := km.Clone()
 	clean.Clean()
-	c.config.Keymap = clean
-	if err := saveConfig(c.dir, c.config); err != nil {
+	c.mu.Lock()
+	next := c.config
+	next.Keymap = clean
+	if err := saveConfig(c.dir, next); err != nil {
+		c.mu.Unlock()
 		return clean, err
 	}
-	if c.node != nil {
-		c.node.SetKeymap(clean)
+	c.config = next
+	node := c.node
+	c.mu.Unlock()
+	// Waking the capture backend may call back into the controller.
+	if node != nil {
+		node.SetKeymap(clean)
 	}
 	return clean, nil
 }
@@ -989,6 +1002,7 @@ func (c *Controller) ResetKeymap() (matrix.Keymap, error) {
 	local := c.config.localName()
 	remote := matrix.FirstRemote(c.config.Layout, local)
 	km := matrix.DefaultKeymap(local, remote)
+	km.MacShortcuts = c.config.Keymap.MacShortcuts
 	c.mu.Unlock()
 	return c.SaveKeymap(km)
 }

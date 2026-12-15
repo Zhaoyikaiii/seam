@@ -141,7 +141,10 @@ function App() {
   const presets = draft.presets ?? [];
   const layoutPresets = draft.layoutPresets ?? [];
   const activeLayoutId = status.activeLayoutId || draft.activeLayoutId || "";
-  const keymap: Keymap = draft.keymap ?? { leader: mac ? "Super+Alt+L" : "Ctrl+Alt+L", timeoutMs: 1500, bindings: [] };
+  const keymap: Keymap = draft.keymap ?? {
+    leader: mac ? "Super+Alt+L" : "Ctrl+Alt+L", timeoutMs: 1500, bindings: [],
+    macShortcuts: { enabled: false, winTap: "stage_manager" },
+  };
   const dirty = JSON.stringify({ ...draft, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, panelShortcut: null, trustedPeers: null }) !==
     JSON.stringify({ ...workspace.config, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, panelShortcut: null, trustedPeers: null });
 
@@ -774,7 +777,25 @@ function App() {
       };
     });
 
+  const winKeysCommands: Command[] = devices
+    .filter((device) => device.local ? status.local.winKeys : status.peers?.[device.name]?.winKeys)
+    .map((device) => ({
+      id: `winkeys-${device.name}`,
+      section: t("palette.section.workspace"),
+      title: t("palette.cmd.winKeys"),
+      hint: device.local ? t("palette.cmd.winKeysLocal") : t("palette.cmd.winKeysRemote", { name: device.name }),
+      keywords: `winkeys win keys windows mac keyboard shortcuts ctrl alt tab stage manager 快捷键 键盘 台前调度 截图 ${device.name}`,
+      icon: Keyboard,
+      tone: "neutral",
+      run: () => {
+        void Controller.openWinKeys(device.name).then(() => {
+          if (!device.local) notify(t("palette.cmd.winKeysSent", { name: device.name }));
+        }).catch((err) => notify(errorText(err), true));
+      },
+    }));
+
   const workspaceCommands: Command[] = [
+    ...winKeysCommands,
     {
       id: "connection",
       section: t("palette.section.workspace"),
@@ -806,7 +827,7 @@ function App() {
       section: t("palette.section.workspace"),
       title: t("palette.cmd.keymapTitle"),
       hint: t("palette.cmd.keymapSub", { leader: formatChordText(keymap.leader, mac) || t("common.none") }),
-      keywords: "leader keymap hotkey shortcut 快捷键 前导键 组合键 指令",
+      keywords: "leader keymap hotkey shortcut 快捷键 前导键 组合键 指令 Windows Mac Ctrl Alt Tab Win 台前调度 前台调度 调度中心 Stage Manager Mission Control",
       icon: CommandIcon,
       tone: "neutral",
       keys: [mod, "2"],
@@ -1114,6 +1135,8 @@ function App() {
                   devices={devices}
                   localName={localName}
                   mac={mac}
+                  windows={status.localOs === "windows"}
+                  winKeys={winKeysCommands}
                   onSaveKeymap={(next) => void saveKeymap(next)}
                   onSavePanelShortcut={(chord) => void savePanelShortcut(chord)}
                   onResetKeymap={() => void resetKeymap()}

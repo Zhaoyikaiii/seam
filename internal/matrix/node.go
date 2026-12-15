@@ -64,6 +64,7 @@ var edgeSteps = [4]share.Cell{
 }
 
 type Observer struct {
+	OnWinKeys func(fingerprint string)
 	OnPeer    func(PeerInfo)
 	OnRouting func(RoutingState, string, string)
 	OnLayout  func(share.Layout, string)
@@ -76,6 +77,7 @@ type remotePeer struct {
 	fingerprint   string
 	rect          protocol.Rect
 	pointerDeltas bool
+	clip          *clipboardLink
 	pingSent      time.Duration
 	lastReply     time.Time
 	rtt           time.Duration
@@ -112,6 +114,7 @@ type Node struct {
 	pointerPos     protocol.Point // sender-side position for peers without pointerDeltas
 	restorePos     protocol.Point
 	pressedKeys    map[uint16]struct{}
+	macKeys        desktop.MacShortcutState
 	legacyButtons  map[uint16]struct{}
 
 	mixer           *audio.Mixer
@@ -178,12 +181,7 @@ func NewNode(opts Options) *Node {
 	for i, lp := range opts.LayoutPresets {
 		layoutPresets[i] = lp.Clone()
 	}
-	km := opts.Keymap.Clone()
-	if km.Leader == "" && len(km.Bindings) == 0 {
-		km = DefaultKeymap(opts.LocalName, FirstRemote(opts.Layout, opts.LocalName))
-	} else {
-		km.Clean()
-	}
+	km := opts.Keymap.Clone().WithDefaults(opts.LocalName, FirstRemote(opts.Layout, opts.LocalName))
 	panelSC := NormalizeChord(opts.PanelShortcut)
 	if panelSC == "" {
 		panelSC = DefaultPanelShortcut()
@@ -269,6 +267,11 @@ func (n *Node) SetKeymap(km Keymap) {
 	n.mu.Lock()
 	c := km.Clone()
 	c.Clean()
+	if c.MacShortcuts != n.keymap.MacShortcuts {
+		if target, ok := n.shouldCaptureKeyboardLocked(); ok {
+			n.macKeys.Reset(n.peers[target].sendKey)
+		}
+	}
 	n.keymap = c
 	n.leaderActive = false
 	n.leaderTokens = nil
@@ -344,7 +347,15 @@ func (n *Node) applyLayoutLocked(layout share.Layout, activeID string, broadcast
 
 func (n *Node) SetClipboard(enabled bool) {
 	n.mu.Lock()
-	n.clipboard = enabled
+	if n.clipboard != enabled {
+		n.clipboard = enabled
+		for _, p := range n.peers {
+			if p.clip != nil {
+				p.advertiseClipboard(enabled)
+				p.resetClipboard()
+			}
+		}
+	}
 	n.mu.Unlock()
 }
 
@@ -523,7 +534,7 @@ func (n *Node) applyRoutingLocked(next RoutingState, broadcast bool) RoutingStat
 		next.Revision = n.routing.Revision + 1
 	}
 	prevPtrTarget := n.effectivePointerTargetLocked()
-	prevKeyTarget := n.effectiveKeyboardTargetLocked()
+	prevKeyTarget, _ := n.shouldCaptureKeyboardLocked()
 	pointerRouteChanged := next.Pointer != n.routing.Pointer
 	sourceChanged := next.Pointer.Source != n.routing.Pointer.Source
 
@@ -560,11 +571,8 @@ func (n *Node) applyRoutingLocked(next RoutingState, broadcast bool) RoutingStat
 		}
 		clear(n.legacyButtons)
 	}
-	if prevKeyTarget != nextKeyTarget && prevKeyTarget != n.localName {
-		if p := n.peers[prevKeyTarget]; p != nil {
-			p.queue.pushInput(codeKeyboard, encodeEventBody(protocol.Event{Kind: protocol.Leave}))
-		}
-		clear(n.pressedKeys)
+	if target, _ := n.shouldCaptureKeyboardLocked(); prevKeyTarget != "" && target != prevKeyTarget {
+		n.releaseKeyboardLocked(prevKeyTarget)
 	}
 	if nextPtrTarget != n.localName && pointerChanged {
 		if p := n.peers[nextPtrTarget]; p != nil && !p.pointerDeltas {
@@ -653,10 +661,16 @@ func (n *Node) decisionLocked() desktop.Decision {
 	_, key := n.shouldCaptureKeyboardLocked()
 	pending := n.leaderActive && time.Now().Before(n.leaderUntil)
 	observe := !ptr && n.routing.Pointer.Source == RouteAny && len(n.peers) > 0
+	shortcuts := n.keymap.MacShortcuts
+	if n.observer.OnWinKeys != nil {
+		// The bundled helper owns both local and forwarded shortcut settings.
+		shortcuts.Enabled = false
+	}
 	return desktop.Decision{
 		CapturePointer: ptr, CaptureKeyboard: key,
-		CaptureSwipes: ptr && key && n.routing.Gestures.Enabled,
+		CaptureSwipes:  ptr && key && n.routing.Gestures.Enabled,
 		ObservePointer: observe, LeaderPending: pending,
+		MacShortcuts: shortcuts,
 	}
 }
 
@@ -789,14 +803,17 @@ func (n *Node) runPeerSession(parent context.Context, conn net.Conn, isServer bo
 	reader, writer := protocol.NewReader(conn), protocol.NewWriter(conn)
 
 	_, tracksCursor := n.device.(desktop.PointerLocator)
+	clip, sharesClipboard := n.device.(desktop.SharedClipboard)
 	localHello := helloPayload{
-		Version:       ProtocolVersion,
-		Name:          n.localName,
-		OS:            runtime.GOOS,
-		Bounds:        n.device.Bounds(),
-		PointerDeltas: tracksCursor,
-		AudioCapture:  n.audioCaps.Capture,
-		AudioRender:   n.audioCaps.Render,
+		Version:         ProtocolVersion,
+		Name:            n.localName,
+		OS:              runtime.GOOS,
+		Bounds:          n.device.Bounds(),
+		PointerDeltas:   tracksCursor,
+		SharedClipboard: sharesClipboard,
+		WinKeys:         n.observer.OnWinKeys != nil,
+		AudioCapture:    n.audioCaps.Capture,
+		AudioRender:     n.audioCaps.Render,
 	}
 	helloBytes, err := encodeHello(localHello)
 	if err != nil {
@@ -884,6 +901,7 @@ approved:
 	p := &remotePeer{
 		info: PeerInfo{
 			Name:         remoteHello.Name,
+			WinKeys:      remoteHello.OS == "darwin" && remoteHello.WinKeys,
 			OS:           remoteHello.OS,
 			Width:        remoteHello.Bounds.W,
 			Height:       remoteHello.Bounds.H,
@@ -905,6 +923,10 @@ approved:
 		return fmt.Errorf("peer %q already connected", p.info.Name)
 	}
 	n.peers[p.info.Name] = p
+	if sharesClipboard && remoteHello.SharedClipboard {
+		p.clip = newClipboardLink()
+		p.advertiseClipboard(n.clipboard)
+	}
 	routeBytes, _ := encodeRoute(n.routing)
 	p.queue.pushCtrl(codeRoute, routeBytes)
 	if isServer {
@@ -947,6 +969,9 @@ approved:
 		p.queue.close()
 		n.mixer.Remove(p.info.Name)
 		n.mu.Lock()
+		if target, _ := n.shouldCaptureKeyboardLocked(); target == p.info.Name {
+			n.releaseKeyboardLocked(target)
+		}
 		delete(n.peers, p.info.Name)
 		if n.activePointer == p.info.Name || n.pointerFocus == p.info.Name || len(n.peers) == 0 {
 			n.activePointer = ""
@@ -984,6 +1009,9 @@ approved:
 		writeDone <- err
 	}()
 
+	if p.clip != nil {
+		go n.clipboardLoop(ctx, p, clip)
+	}
 	readErr := n.readLoop(ctx, conn, reader, p)
 	endSession(readErr)
 	writeErr := <-writeDone
@@ -1072,6 +1100,7 @@ func (n *Node) writeLoop(ctx context.Context, conn net.Conn, writer *protocol.Wr
 }
 
 func (n *Node) readLoop(ctx context.Context, conn net.Conn, reader *protocol.Reader, p *remotePeer) error {
+	var clipboard clipboardReceiver
 	injectedKeys := make(map[uint16]protocol.Event)
 	injectedBtns := make(map[uint16]protocol.Event)
 	releaseKeys := func() {
@@ -1117,6 +1146,12 @@ func (n *Node) readLoop(ctx context.Context, conn net.Conn, reader *protocol.Rea
 		}
 		code, body := protocol.Parts(raw)
 		switch code {
+		case codeWinKeys:
+			// Only an empty request is allowed. Never accept executable paths,
+			// shell commands or arguments from peers.
+			if len(body) == 0 && n.observer.OnWinKeys != nil && p.fingerprint != "" {
+				n.observer.OnWinKeys(p.fingerprint)
+			}
 		case codePing:
 			if len(body) == 8 {
 				p.queue.pushCtrl(codePong, slices.Clone(body))
@@ -1213,10 +1248,7 @@ func (n *Node) readLoop(ctx context.Context, conn net.Conn, reader *protocol.Rea
 				}
 				nextKey := n.effectiveKeyboardTargetLocked()
 				if prevKey != nextKey && prevKey != n.localName {
-					if prevPeer := n.peers[prevKey]; prevPeer != nil {
-						prevPeer.queue.pushInput(codeKeyboard, encodeEventBody(protocol.Event{Kind: protocol.Leave}))
-					}
-					clear(n.pressedKeys)
+					n.releaseKeyboardLocked(prevKey)
 				}
 				for name, other := range n.peers {
 					if name != p.info.Name {
@@ -1290,8 +1322,23 @@ func (n *Node) readLoop(ctx context.Context, conn net.Conn, reader *protocol.Rea
 				n.mixer.Push(p.info.Name, pkt.PCM)
 			}
 
+		case codeClipState:
+			if p.clip != nil && len(body) == 1 {
+				n.mu.Lock()
+				p.clip.remote = body[0] == 1
+				p.resetClipboard()
+				n.mu.Unlock()
+				clipboard = clipboardReceiver{}
+			}
+		case codeClipChunk:
+			if p.clip != nil {
+				n.receiveClipboard(p, &clipboard, body)
+			}
 		case codeClipboard:
-			if n.clipboard && protocol.ValidText(string(body)) {
+			n.mu.Lock()
+			legacy := n.clipboard && p.clip == nil
+			n.mu.Unlock()
+			if legacy && protocol.ValidText(string(body)) {
 				_ = n.device.WriteClipboard(string(body))
 			}
 		}
@@ -1317,6 +1364,11 @@ func (n *Node) handleInput(e protocol.Event) desktop.Decision {
 		n.leaderTokens = nil
 	}
 
+	// A hotkey consumed here never reaches the shortcut mapper.
+	switch e.Kind {
+	case protocol.KeyDown, protocol.ButtonDown, protocol.Wheel, protocol.Gesture:
+		n.macKeys.CancelTap()
+	}
 	// Handle Leader Key sequences & arbitrary direct hotkeys regardless of local/captured focus.
 	if e.Kind == protocol.KeyDown {
 		// Always preserve safety escape (Ctrl+Alt+F12 / Cmd+Option+F12) & configured panel launcher.
@@ -1622,6 +1674,18 @@ func (n *Node) handlePointerLocked(e protocol.Event) desktop.Decision {
 	return n.decisionLocked()
 }
 
+func (p *remotePeer) sendKey(e protocol.Event) {
+	p.queue.pushInput(codeKeyboard, encodeEventBody(e))
+}
+
+func (n *Node) releaseKeyboardLocked(target string) {
+	if p := n.peers[target]; p != nil {
+		p.sendKey(protocol.Event{Kind: protocol.Leave})
+	}
+	clear(n.pressedKeys)
+	n.macKeys = desktop.MacShortcutState{}
+}
+
 func (n *Node) handleKeyboardLocked(e protocol.Event) desktop.Decision {
 	target, capture := n.shouldCaptureKeyboardLocked()
 	if !capture {
@@ -1637,7 +1701,14 @@ func (n *Node) handleKeyboardLocked(e protocol.Event) desktop.Decision {
 	case protocol.KeyUp:
 		delete(n.pressedKeys, e.ID)
 	}
-	peer.queue.pushInput(codeKeyboard, encodeEventBody(e))
+	if runtime.GOOS == "windows" && peer.info.OS == "darwin" && !peer.info.WinKeys && n.keymap.MacShortcuts.Enabled {
+		n.macKeys.Map(e, n.keymap.MacShortcuts, peer.sendKey)
+		if len(n.pressedKeys) > 1 {
+			n.macKeys.CancelTap()
+		}
+	} else {
+		peer.sendKey(e)
+	}
 	return n.decisionLocked()
 }
 
@@ -1803,13 +1874,34 @@ func (n *Node) notifyFocusLocked() {
 	}
 }
 
+func (n *Node) RequestWinKeys(name string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p := n.peers[name]
+	if p == nil || !p.info.WinKeys || p.info.OS != "darwin" || p.fingerprint == "" || !p.queue.pushCtrl(codeWinKeys, nil) {
+		return errors.New("请连接已内置 WinKeys 的 Mac 版 Seam")
+	}
+	return nil
+}
+
 func (n *Node) syncClipboardToLocked(p *remotePeer) {
 	if !n.clipboard {
 		return
 	}
+	if p.clip != nil {
+		select {
+		case p.clip.edge <- struct{}{}:
+		default:
+		}
+		return
+	}
 	go func() {
 		if text, err := n.device.ReadClipboard(); err == nil && protocol.ValidText(text) {
-			p.queue.pushCtrl(codeClipboard, []byte(text))
+			n.mu.Lock()
+			if n.clipboard {
+				p.queue.pushCtrl(codeClipboard, []byte(text))
+			}
+			n.mu.Unlock()
 		}
 	}()
 }

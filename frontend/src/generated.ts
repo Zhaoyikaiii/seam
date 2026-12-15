@@ -50,6 +50,7 @@ export interface DesktopappRecord {
 }
 
 export interface DeviceStatus {
+  winKeys: boolean;
   os: string;
   rttMs: number;
   width: number;
@@ -99,6 +100,7 @@ export interface Keymap {
   leader: string;
   timeoutMs: number;
   bindings: KeyBinding[];
+  macShortcuts: MacShortcuts;
 }
 
 export interface Layout {
@@ -133,6 +135,11 @@ export interface LinkRecovery {
   state: string;
   attempt: number;
   limit: number;
+}
+
+export interface MacShortcuts {
+  enabled: boolean;
+  winTap: string;
 }
 
 export interface OutgoingPair {
@@ -277,6 +284,7 @@ export const Controller = {
   installUpdateTag: bind<[string], State>("Controller.InstallUpdateTag", (tag: string) => [tag]),
   /** OpenReleasePage opens the GitHub Release page for tag (or latest) in the default browser. */
   openReleasePage: bind<[string], void>("Controller.OpenReleasePage", (tag: string) => [tag]),
+  openWinKeys: bind<[string], void>("Controller.OpenWinKeys", (target: string) => [target]),
   panelShortcut: bind<[], string>("Controller.PanelShortcut", () => []),
   /** RefreshDiscovery sends an immediate LAN discovery probe. */
   refreshDiscovery: bind<[], void>("Controller.RefreshDiscovery", () => []),
@@ -289,7 +297,7 @@ export const Controller = {
   /** RunBinding executes any configured command binding by ID (works live or offline). */
   runBinding: bind<[string], RoutingState>("Controller.RunBinding", (id: string) => [id]),
   save: bind<[Config], void>("Controller.Save", (cfg: Config) => [cfg]),
-  /** SaveKeymap persists the Leader key and custom command bindings and applies them live. */
+  /** SaveKeymap persists the keyboard preferences and applies them live. */
   saveKeymap: bind<[Keymap], Keymap>("Controller.SaveKeymap", (km: Keymap) => [km]),
   /** SaveLayoutPresets persists saved relative screen arrangements and updates the live node. */
   saveLayoutPresets: bind<[LayoutPreset[]], void>("Controller.SaveLayoutPresets", (presets: LayoutPreset[]) => [presets]),

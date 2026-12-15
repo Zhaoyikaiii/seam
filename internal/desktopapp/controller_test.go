@@ -29,6 +29,28 @@ func (s *stubDesktop) ReadClipboard() (string, error) { return "", nil }
 func (s *stubDesktop) WriteClipboard(string) error    { return nil }
 func (s *stubDesktop) Close()                         {}
 
+func TestMacShortcutsPersistIndependentlyOfBindings(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := loadConfig(dir)
+	if err != nil || cfg.Keymap.MacShortcuts.Enabled {
+		t.Fatalf("initial keymap %+v: %v", cfg.Keymap, err)
+	}
+	c := &Controller{dir: dir, config: cfg}
+	want := desktop.MacShortcuts{Enabled: true, WinTap: desktop.WinTapMissionControl}
+	if _, err := c.SaveKeymap(matrix.Keymap{MacShortcuts: want}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		got, err := loadConfig(dir)
+		if err != nil || got.Keymap.MacShortcuts != want || got.Keymap.Leader == "" {
+			t.Fatalf("reloaded keymap %+v: %v", got.Keymap, err)
+		}
+		if _, err := c.ResetKeymap(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSaveDoesNotDeadlockWithLiveNode(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := loadConfig(dir)

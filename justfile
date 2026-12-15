@@ -22,6 +22,7 @@ generate:
 # 打包桌面版到 bin/seam/
 build:
     {{mygo}} build -skip-installer
+    {{if os() == "macos" { "bash cmd/winkeys/embed.sh bin/seam/darwin-arm64/Seam.app" } else { "" }}}
 
 # 将命令行程序构建到 bin/
 [env("CGO_ENABLED", "0")]

@@ -70,6 +70,7 @@ var (
 	cgDisplayShowCursor           func(uint32) int32
 	cgEventTapCreate              func(uint32, uint32, uint32, uint64, uintptr, uintptr) uintptr
 	cgEventTapEnable              func(uintptr, bool)
+	cgEventTapPostEvent           func(uintptr, uintptr)
 	cgEventCreate                 func(uintptr) uintptr
 	cgEventGetIntegerValueField   func(uintptr, uint32) int64
 	cgEventSetIntegerValueField   func(uintptr, uint32, int64)
@@ -116,6 +117,7 @@ func loadDarwinFrameworks() error {
 		purego.RegisterLibFunc(&cgDisplayShowCursor, cg, "CGDisplayShowCursor")
 		purego.RegisterLibFunc(&cgEventTapCreate, cg, "CGEventTapCreate")
 		purego.RegisterLibFunc(&cgEventTapEnable, cg, "CGEventTapEnable")
+		purego.RegisterLibFunc(&cgEventTapPostEvent, cg, "CGEventTapPostEvent")
 		purego.RegisterLibFunc(&cgEventCreate, cg, "CGEventCreate")
 		purego.RegisterLibFunc(&cgEventGetIntegerValueField, cg, "CGEventGetIntegerValueField")
 		purego.RegisterLibFunc(&cgEventSetIntegerValueField, cg, "CGEventSetIntegerValueField")
@@ -150,9 +152,8 @@ func loadDarwinFrameworks() error {
 }
 
 type darwinDesktop struct {
-	rect      protocol.Rect
-	clipboard bool
-	mu        sync.Mutex
+	rect protocol.Rect
+	mu   sync.Mutex
 
 	handle                          func(protocol.Event) Decision
 	capturePointer, captureKeyboard bool
@@ -163,6 +164,8 @@ type darwinDesktop struct {
 	cursorHidden, cursorDetached    bool
 	observePointer                  bool
 	leaderPending                   bool
+	macShortcuts                    MacShortcuts
+	macKeys                         MacShortcutState
 	tap                             uintptr
 	swipeTap                        uintptr
 	captureSwipes, swiping          bool
@@ -182,13 +185,13 @@ var darwinTapCallback = purego.NewCallback(func(proxy uintptr, eventType uint32,
 		}
 		return event
 	}
-	if d.handleTap(eventType, event) {
+	if d.handleTap(proxy, eventType, event) {
 		return 0 // swallow event
 	}
 	return event
 })
 
-func Open(clipboard bool) (Desktop, error) {
+func Open(_ bool) (Desktop, error) {
 	if err := loadDarwinFrameworks(); err != nil {
 		return nil, err
 	}
@@ -206,8 +209,7 @@ func Open(clipboard bool) (Desktop, error) {
 		return nil, fmt.Errorf("unsupported macOS display bounds: %+v", rect)
 	}
 	return &darwinDesktop{
-		rect:      rect,
-		clipboard: clipboard,
+		rect: rect,
 	}, nil
 }
 
@@ -326,6 +328,7 @@ func (d *darwinDesktop) runCaptureLoop(ctx context.Context) error {
 		d.decide(protocol.Event{Kind: protocol.Reset})
 	}
 	d.handle = nil
+	d.resetMacKeys()
 	d.setPointerCapture(false)
 	d.captureKeyboard, d.captureSwipes, d.swiping = false, false, false
 	d.injectedButtons = 0
@@ -375,6 +378,10 @@ func (d *darwinDesktop) decide(e protocol.Event) Decision {
 		d.swiping = false
 	}
 	d.observePointer = decision.ObservePointer
+	if d.macShortcuts != decision.MacShortcuts || d.captureKeyboard != decision.KeyboardActive() {
+		d.resetMacKeys()
+		d.macShortcuts = decision.MacShortcuts
+	}
 	d.captureKeyboard = decision.KeyboardActive()
 	d.leaderPending = decision.LeaderPending
 	if decision.Warp {
@@ -384,7 +391,11 @@ func (d *darwinDesktop) decide(e protocol.Event) Decision {
 	return decision
 }
 
-func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
+func (d *darwinDesktop) resetMacKeys() {
+	d.macKeys.Reset(func(e protocol.Event) { _ = d.Inject(e) })
+}
+
+func (d *darwinDesktop) handleTap(proxy uintptr, eventType uint32, event uintptr) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if cgEventGetIntegerValueField(event, cgFieldSourceUserData) == darwinInputMark {
@@ -394,6 +405,10 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 			return d.capturePointer
 		}
 		return false
+	}
+	switch eventType {
+	case cgEventKeyDown, cgEventLeftMouseDown, cgEventRightMouseDown, cgEventOtherMouseDown, cgEventScrollWheel:
+		d.macKeys.CancelTap()
 	}
 	switch eventType {
 	case cgEventMouseMoved, cgEventLeftMouseDragged, cgEventRightMouseDragged, cgEventOtherMouseDragged:
@@ -457,6 +472,19 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 		}
 		return true
 
+	case cgEventFlagsChanged:
+		if d.captureKeyboard || !d.macShortcuts.Enabled {
+			return false
+		}
+		code := uint16(cgEventGetIntegerValueField(event, cgFieldKeyboardKeycode))
+		mods := macFlagsToMods(cgEventGetFlags(event))
+		key := macCodeToKey[code]
+		kind := protocol.KeyUp
+		if (key == keyLeftCommand || key == keyRightCommand) && mods&protocol.Super != 0 {
+			kind = protocol.KeyDown
+		}
+		return d.mapLocalKey(proxy, event, protocol.Event{Kind: kind, Key: key, ID: code + 1, Mods: mods})
+
 	case cgEventKeyDown, cgEventKeyUp:
 		keycode := uint16(cgEventGetIntegerValueField(event, cgFieldKeyboardKeycode))
 		mods := macFlagsToMods(cgEventGetFlags(event))
@@ -464,23 +492,55 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 		if key == 0 {
 			return d.captureKeyboard
 		}
-		if !d.captureKeyboard {
-			hasHotkeyMod := mods&(protocol.Control|protocol.Alt|protocol.Super) != 0
-			isFnKey := key >= 0xefbe && key <= 0xefc9 // F1-F12
-			if eventType == cgEventKeyDown && (d.leaderPending || hasHotkeyMod || isFnKey) {
-				res := d.decide(protocol.Event{Kind: protocol.KeyDown, Key: key, ID: keycode + 1, Mods: mods, Count: 1, Local: true})
-				return res.Consume || d.captureKeyboard
-			}
-			return false
-		}
 		kind := protocol.KeyUp
 		if eventType == cgEventKeyDown {
 			kind = protocol.KeyDown
 		}
-		d.decide(protocol.Event{Kind: kind, Key: key, ID: keycode + 1, Mods: mods, Count: 1})
+		e := protocol.Event{Kind: kind, Key: key, ID: keycode + 1, Mods: mods, Count: 1}
+		if !d.captureKeyboard {
+			hasHotkeyMod := mods&(protocol.Control|protocol.Alt|protocol.Super) != 0
+			isFnKey := key >= 0xefbe && key <= 0xefc9 // F1-F12
+			if eventType == cgEventKeyDown && (d.leaderPending || hasHotkeyMod || isFnKey) {
+				e.Local = true
+				if res := d.decide(e); res.Consume || d.captureKeyboard {
+					return true
+				}
+			}
+			return d.macShortcuts.Enabled && d.mapLocalKey(proxy, event, e)
+		}
+		d.decide(e)
 		return true
 	}
 	return false
+}
+
+// Tap-posted events run before the callback returns its original event.
+// This puts Command down before Tab and the Win tap action after Command up.
+func (d *darwinDesktop) mapLocalKey(proxy, event uintptr, e protocol.Event) bool {
+	pass := false
+	d.macKeys.Map(e, d.macShortcuts, func(out protocol.Event) {
+		if out.ID == e.ID {
+			if out.Mods != e.Mods {
+				flags := cgEventGetFlags(event) &^ modsToMacFlags(e.Mods)
+				cgEventSetFlags(event, flags|modsToMacFlags(out.Mods))
+			}
+			if out.Key != e.Key {
+				cgEventSetIntegerValueField(event, cgFieldKeyboardKeycode, int64(keyToMacCode[out.Key]))
+			}
+			pass = true
+			return
+		}
+		if pass {
+			cgEventTapPostEvent(proxy, event)
+			pass = false
+		}
+		if ev := makeDarwinKey(out); ev != 0 {
+			cgEventSetIntegerValueField(ev, cgFieldSourceUserData, darwinInputMark)
+			cgEventTapPostEvent(proxy, ev)
+			cfRelease(ev)
+		}
+	})
+	return !pass
 }
 
 // Windows sends individual button transitions. AppKit expects the same
@@ -655,18 +715,22 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 		}
 		post(cgEventCreateScrollWheelEvent(0, 1, 2, dy, dx, 0))
 	case protocol.KeyDown, protocol.KeyUp, protocol.KeyRepeat:
-		code, ok := keyToMacCode[e.Key]
-		if !ok {
-			return nil
-		}
-		ev := cgEventCreateKeyboardEvent(0, code, e.Kind != protocol.KeyUp)
-		if ev != 0 {
-			// A zero mask explicitly clears the last remote modifier.
-			cgEventSetFlags(ev, modsToMacFlags(e.Mods))
-			post(ev)
-		}
+		post(makeDarwinKey(e))
 	case protocol.Gesture:
 		return injectDarwinGesture(e.Key, post)
 	}
 	return nil
+}
+
+func makeDarwinKey(e protocol.Event) uintptr {
+	code, ok := keyToMacCode[e.Key]
+	if !ok {
+		return 0
+	}
+	ev := cgEventCreateKeyboardEvent(0, code, e.Kind != protocol.KeyUp)
+	if ev != 0 {
+		// A zero mask explicitly clears the last remote modifier.
+		cgEventSetFlags(ev, modsToMacFlags(e.Mods))
+	}
+	return ev
 }

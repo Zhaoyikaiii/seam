@@ -189,11 +189,7 @@ func (cfg *Config) clean() error {
 			cfg.Presets[i].Audio.Sources = []string{}
 		}
 	}
-	if (cfg.Keymap.Leader == "" && len(cfg.Keymap.Bindings) == 0) || matrix.IsLegacyDefaultKeymap(cfg.Keymap) {
-		cfg.Keymap = matrix.DefaultKeymap(local, remote)
-	} else {
-		cfg.Keymap.Clean()
-	}
+	cfg.Keymap = cfg.Keymap.WithDefaults(local, remote)
 	if len(cfg.LayoutPresets) == 0 && remote != "" {
 		cfg.LayoutPresets = matrix.DefaultLayoutPresets(local, remote)
 		if len(cfg.LayoutPresets) > 0 {

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowDown, ArrowUp, Command as CommandIcon, Pencil, Pin, Play, Plus, RotateCcw, Sparkles, Trash2, X,
+  ArrowDown, ArrowUp, Command as CommandIcon, Keyboard as KeyboardIcon, Pencil, Pin, Play, Plus, RotateCcw, Sparkles, Trash2, X,
 } from "lucide-react";
 import type { KeyBinding, Keymap, LayoutPreset, Preset } from "./generated";
-import { Keys } from "./CommandPalette";
+import { Keys, type Command } from "./CommandPalette";
 import { useI18n, type TranslationKey } from "./i18n";
 import { formatChordText, formatChordTokens } from "./keys";
 import { formatRouteTarget } from "./RoutingMatrix";
@@ -29,6 +29,8 @@ type Props = {
   devices: DeviceRef[];
   localName: string;
   mac: boolean;
+  windows: boolean;
+  winKeys: Command[];
   onSaveKeymap: (next: Keymap) => void;
   onSavePanelShortcut: (chord: string) => void;
   onResetKeymap: () => void;
@@ -117,8 +119,10 @@ function keyEventToChord(event: KeyboardEvent): string {
   return parts.join("+");
 }
 
-export function KeymapEditor({ keymap, panelShortcut, presets, layoutPresets, devices, localName, mac, onSaveKeymap, onSavePanelShortcut, onResetKeymap, onRunBinding }: Props) {
+export function KeymapEditor({ keymap, panelShortcut, presets, layoutPresets, devices, localName, mac, windows, winKeys, onSaveKeymap, onSavePanelShortcut, onResetKeymap, onRunBinding }: Props) {
   const { t } = useI18n();
+  const shortcuts = keymap.macShortcuts;
+  const shortcutsTitle = t(mac ? "keymap.macLocal" : "keymap.macRemote");
   const [recordingLeader, setRecordingLeader] = useState(false);
   const [recordingSummon, setRecordingSummon] = useState(false);
   const [editing, setEditing] = useState<KeyBinding | null>(null);
@@ -249,6 +253,59 @@ export function KeymapEditor({ keymap, panelShortcut, presets, layoutPresets, de
           </div>
         </section>
       </div>
+
+      {winKeys.map((cmd) => (
+        <section key={cmd.id} className="panel mac-shortcuts">
+          <div className="key-setting-card">
+            <div className="leader-info">
+              <span className="channel-icon"><KeyboardIcon size={15} /></span>
+              <div><h2>{cmd.title}</h2><p>{cmd.hint}</p></div>
+            </div>
+            <button type="button" className="button secondary compact" onClick={cmd.run}>
+              {t("keymap.openWinKeys")}
+            </button>
+          </div>
+        </section>
+      ))}
+      {(mac || windows) && winKeys.length === 0 && (
+        <section className="panel mac-shortcuts">
+          <div className="key-setting-card">
+            <div className="leader-info">
+              <span className="channel-icon"><KeyboardIcon size={15} /></span>
+              <div>
+                <h2>{shortcutsTitle}</h2>
+                <p>{t("keymap.macDesc", { alt: mac ? "Option" : "Alt" })}</p>
+              </div>
+            </div>
+            <div className="leader-controls">
+              {shortcuts.enabled && (
+                <label className="mute-option">
+                  {t("keymap.winTap", { key: mac ? "⌘" : "Win" })}
+                  <select
+                    className="compact-select"
+                    value={shortcuts.winTap}
+                    onChange={(e) => onSaveKeymap({ ...keymap, macShortcuts: { ...shortcuts, winTap: e.target.value } })}
+                  >
+                    <option value="stage_manager">{t("keymap.stageManager")}</option>
+                    <option value="mission_control">{t("keymap.missionControl")}</option>
+                    <option value="none">{t("matrix.gestureAct.none")}</option>
+                  </select>
+                </label>
+              )}
+              <button
+                type="button" className="switch compact-switch" role="switch"
+                aria-label={shortcutsTitle} aria-checked={shortcuts.enabled}
+                onClick={() => onSaveKeymap({ ...keymap, macShortcuts: { ...shortcuts, enabled: !shortcuts.enabled } })}
+              >
+                <span />
+              </button>
+            </div>
+          </div>
+          {shortcuts.enabled && shortcuts.winTap === "stage_manager" && (
+            <p className="mac-shortcut-hint">{t("keymap.stageSetup")}</p>
+          )}
+        </section>
+      )}
 
       {/* Ordered Bindings List */}
       <section className="panel bindings-panel" aria-label={t("keymap.listTitle")}>

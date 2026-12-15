@@ -87,11 +87,15 @@ func run(profile string) error {
 		controller.Stop()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		desktopapp.StopWinKeys(controller)
 		panel.unregisterShortcut()
 		if panel.tray != nil {
 			panel.tray.Destroy()
 		}
 	})
-	mygo.App.WhenReady(func() { panel.ready(controller) })
+	mygo.App.WhenReady(func() {
+		panel.ready(controller)
+		desktopapp.StartWinKeys(controller)
+	})
 	return mygo.App.Run()
 }

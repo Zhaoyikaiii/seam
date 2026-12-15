@@ -29,6 +29,9 @@ const (
 	codeKeyboard     = "MKEY"
 	codeAudio        = "MAUD"
 	codeClipboard    = "MCLP"
+	codeClipState    = "MCST"
+	codeClipChunk    = "MCCK"
+	codeWinKeys      = "MWKS"
 	codePing         = "MPNG"
 	codePong         = "MPON"
 )
@@ -36,13 +39,15 @@ const (
 var errBadFrame = errors.New("invalid matrix frame")
 
 type helloPayload struct {
-	Version       int           `json:"version"`
-	Name          string        `json:"name"`
-	OS            string        `json:"os"`
-	Bounds        protocol.Rect `json:"bounds"`
-	PointerDeltas bool          `json:"pointerDeltas,omitempty"`
-	AudioCapture  bool          `json:"audioCapture"`
-	AudioRender   bool          `json:"audioRender"`
+	Version         int           `json:"version"`
+	Name            string        `json:"name"`
+	OS              string        `json:"os"`
+	Bounds          protocol.Rect `json:"bounds"`
+	PointerDeltas   bool          `json:"pointerDeltas,omitempty"`
+	SharedClipboard bool          `json:"sharedClipboard,omitempty"`
+	WinKeys         bool          `json:"winKeys,omitempty"`
+	AudioCapture    bool          `json:"audioCapture"`
+	AudioRender     bool          `json:"audioRender"`
 }
 
 func encodeHello(h helloPayload) ([]byte, error) {
@@ -125,6 +130,7 @@ type peerQueue struct {
 	ctrl   []wireMsg
 	input  []wireMsg
 	audio  []wireMsg
+	clip   *clipboardTransfer
 	ready  chan struct{}
 }
 
@@ -197,12 +203,22 @@ func (q *peerQueue) popBatch(maxItems int) ([]wireMsg, bool) {
 	take(&q.ctrl)
 	take(&q.input)
 	take(&q.audio)
+	// Recheck input between chunks, even for a multi-megabyte screenshot.
+	if q.clip != nil && len(out) < maxItems {
+		out = append(out, q.clip.next())
+		if q.clip.remaining() == 0 {
+			q.clip = nil
+		} else {
+			q.signal()
+		}
+	}
 	return out, true
 }
 
 func (q *peerQueue) close() {
 	q.mu.Lock()
 	q.closed = true
+	q.clip = nil
 	q.mu.Unlock()
 	q.signal()
 }

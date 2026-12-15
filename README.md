@@ -125,6 +125,30 @@ All shortcut hints in the UI automatically adapt to your operating system (`Ctrl
 | `Ctrl + S` | `⌘ + S` | Save layout or configuration changes |
 | `Esc` | `Esc` | Clear search, return to command palette, or hide panel |
 
+### Windows shortcuts on a Mac
+
+The macOS package loads [WinKeys](cmd/winkeys/README.md) inside the Seam process from `Seam.app/Contents/Frameworks/libSeamWinKeys.dylib`. Allow **Seam** in **System Settings → Privacy & Security → Accessibility**. WinKeys uses the same permission. Quit any older standalone copy to avoid duplicate keyboard processing. Search for **WinKeys** in the command palette on the Mac or a connected computer and select the target Mac to open settings. Only a trusted peer may request this window.
+
+By default, only keys forwarded through Seam are translated. Use the WinKeys checklist to configure individual shortcuts, include the local keyboard, or turn off **随 Seam 启动** to prevent startup with Seam. The command still opens WinKeys manually. When a Mac advertises the integrated module, Seam bypasses its older shortcut translation to avoid mapping the same keys twice.
+
+| Physical keys | Result on the Mac |
+| --- | --- |
+| `Ctrl + C / V / X / A` | Copy, paste, cut or select all |
+| `Ctrl + Z / Y` | Undo or redo (`⌘Z` / `⇧⌘Z`) |
+| `Ctrl + B / D / F / G / I / K / L / N / O / P / R / S / T / U / W`, digits, `+`, `=`, `-` | Corresponding Command shortcut, preserving Shift |
+| `Ctrl + ← / → / Backspace / Delete` | Move or delete by word using Option |
+| `Alt + Tab` or `Alt + Shift + Tab` | Switch apps forward or backward. Hold Alt (Option) and tap Tab repeatedly, then release Alt to select. |
+| Tap `Win` (or `⌘` with local mapping enabled) | Open Spotlight by default. WinKeys preserves previously saved tap actions. |
+| `Win + Space` / `Win + Tab` | Switch input sources or open Mission Control, respectively. |
+
+To use Stage Manager instead, select it as the tap action in WinKeys. If Control Center is unavailable, assign **Control + Option + Command + S** to Stage Manager in macOS Keyboard Shortcuts and select the custom shortcut in WinKeys.
+
+Shortcut behavior depends on the active app. In supported terminals, WinKeys preserves `Ctrl+C` for interrupt and maps `Ctrl+Shift+C` to copy by default.
+
+When packaging on a Mac, run `bash cmd/winkeys/embed.sh path/to/Seam.app` after the MyGo build and before creating the release archive. The script runs the shortcut tests, builds and signs the Swift library, signs the containing app and verifies both signatures. The macOS release workflow includes this step. Use the same Developer ID signing identity across updates. With ad hoc signatures macOS may request permission again after each rebuild. See [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
+
+For older Macs without the integrated module, the legacy setting in `settings.json` is `"macShortcuts": { "enabled": true, "winTap": "stage_manager" }` inside `keymap`. Other legacy tap values are `"mission_control"` and `"none"`.
+
 ## Development & Build
 
 Requirements: **Go 1.27+**, **Node.js 22+** (Windows desktop builds use WebView2). If [Just](https://github.com/casey/just) is installed:
@@ -155,10 +179,16 @@ npm --prefix frontend run build
 go test -race ./...
 ```
 
+## Shared Clipboard
+
+Enable **Shared Clipboard** on both computers. With one connected Windows or macOS peer running this version, new text and images sync in both directions over the paired connection, even when the pointer stays on one screen. For example, capture a region to the Mac clipboard with WinKeys’ `Win + Shift + S`, then use `Ctrl + V` in a Windows app that accepts images. Windows Snipping Tool captures can be pasted on the Mac too.
+
+Seam shares plain UTF-8 text up to 64 KiB and images up to 32 MiB as PNG (up to 33,554,432 pixels). It skips file copies. With multiple peers, cross a screen edge to select the destination. Linux and older versions retain text sharing on screen changes.
+
 ## Platform Support
 
 - **Windows**: Pure Go low-level input hooks (`WH_MOUSE_LL` / `WH_KEYBOARD_LL`), Raw Input Precision Touchpad HID gestures, `SendInput`, WASAPI Loopback audio capture, and `waveOut` mixed playback (zero CGO).
-- **macOS**: Pure Go (`purego`) CoreGraphics `CGEventTap` / `CGEventPost`, `MultitouchSupport` multi-finger gestures, clipboard via `pbpaste`/`pbcopy`, and AudioToolbox `AudioQueue` playback (zero CGO; requires Accessibility / Input Monitoring permissions; Core Audio Process Tap capture on macOS 14.2+).
+- **macOS**: Pure Go (`purego`) CoreGraphics `CGEventTap` / `CGEventPost`, `MultitouchSupport` multi-finger gestures, AppKit `NSPasteboard` clipboard, and AudioToolbox `AudioQueue` playback (zero CGO; requires Accessibility / Input Monitoring permissions; Core Audio Process Tap capture on macOS 14.2+).
 - **Linux (X11)**: Pure Go `xgb` / `XTEST` split pointer/keyboard capture and injection with `CLIPBOARD` sync.
 - **Legacy CLI (`cmd/seam-cli`)**: Retained for compatibility with Deskflow / Barrier 1.6–1.8 CLI server/client workflows (`just build-cli`).
 

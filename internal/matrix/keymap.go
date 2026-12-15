@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"seam/internal/desktop"
 	"seam/internal/protocol"
 )
 
@@ -40,9 +41,10 @@ type KeyBinding struct {
 }
 
 type Keymap struct {
-	Leader    string       `json:"leader"`
-	TimeoutMs int          `json:"timeoutMs"`
-	Bindings  []KeyBinding `json:"bindings"`
+	Leader       string               `json:"leader"`
+	TimeoutMs    int                  `json:"timeoutMs"`
+	Bindings     []KeyBinding         `json:"bindings"`
+	MacShortcuts desktop.MacShortcuts `json:"macShortcuts"`
 }
 
 type LeaderHint struct {
@@ -57,14 +59,12 @@ type LeaderState struct {
 }
 
 func (k Keymap) Clone() Keymap {
-	return Keymap{
-		Leader:    k.Leader,
-		TimeoutMs: k.TimeoutMs,
-		Bindings:  slices.Clone(k.Bindings),
-	}
+	k.Bindings = slices.Clone(k.Bindings)
+	return k
 }
 
 func (k *Keymap) Clean() {
+	k.MacShortcuts.Clean()
 	k.Leader = NormalizeChord(k.Leader)
 	if k.TimeoutMs <= 0 {
 		k.TimeoutMs = 1500
@@ -88,6 +88,17 @@ func (k *Keymap) Clean() {
 		b.Target = strings.TrimSpace(b.Target)
 		b.Source = strings.TrimSpace(b.Source)
 	}
+}
+
+// WithDefaults also accepts a settings file containing just macShortcuts.
+func (k Keymap) WithDefaults(localName, remoteName string) Keymap {
+	if (k.Leader == "" && len(k.Bindings) == 0) || IsLegacyDefaultKeymap(k) {
+		shortcuts := k.MacShortcuts
+		k = DefaultKeymap(localName, remoteName)
+		k.MacShortcuts = shortcuts
+	}
+	k.Clean()
+	return k
 }
 
 // DefaultPanelShortcut returns an OS-native default global panel summon chord:

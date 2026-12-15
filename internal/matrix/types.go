@@ -82,6 +82,7 @@ type LayoutPreset struct {
 }
 
 type PeerInfo struct {
+	WinKeys      bool    `json:"winKeys"`
 	Name         string  `json:"name"`
 	RTTMillis    float64 `json:"rttMs"`
 	OS           string  `json:"os"`

@@ -32,8 +32,10 @@ type Decision struct {
 	// LeaderPending indicates a multi-key Leader sequence is in progress so the next
 	// local keydown should be inspected even without modifiers.
 	LeaderPending bool
-	Warp          bool
-	Point         protocol.Point
+	// MacShortcuts affects only physical keys used locally on a Mac.
+	MacShortcuts MacShortcuts
+	Warp         bool
+	Point        protocol.Point
 }
 
 func (d Decision) PointerActive() bool  { return d.Capture || d.CapturePointer }

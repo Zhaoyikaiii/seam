@@ -104,7 +104,7 @@ func TestMacReceivesWindowsDoubleClick(t *testing.T) {
 		t.Fatal("cannot create a local click")
 	}
 	defer cfRelease(local)
-	d.handleTap(cgEventLeftMouseDown, local)
+	d.handleTap(0, cgEventLeftMouseDown, local)
 	click(1)
 	if want := []int64{1, 1, 2, 2, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1}; !slices.Equal(counts, want) {
 		t.Fatalf("AppKit clickCount = %v, want %v", counts, want)
@@ -247,6 +247,64 @@ func TestWinTabReleasesMacAppSwitcher(t *testing.T) {
 	}
 }
 
+func TestMacLocalWindowsShortcuts(t *testing.T) {
+	if err := loadDarwinFrameworks(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := MacShortcuts{Enabled: true, WinTap: WinTapMissionControl}
+	d := darwinDesktop{handle: func(e protocol.Event) Decision {
+		return Decision{MacShortcuts: cfg, Consume: e.Key == 's'}
+	}}
+	d.Wake()
+	oldTapPost := cgEventTapPostEvent
+	t.Cleanup(func() { cgEventTapPostEvent = oldTapPost })
+	type sample struct{ code, mods uint16 }
+	var got []sample
+	record := func(ev uintptr) {
+		code := uint16(cgEventGetIntegerValueField(ev, cgFieldKeyboardKeycode))
+		got = append(got, sample{code, macFlagsToMods(cgEventGetFlags(ev))})
+	}
+	cgEventTapPostEvent = func(proxy, ev uintptr) {
+		if proxy != 42 {
+			t.Fatal("lost event tap proxy")
+		}
+		record(ev)
+	}
+	press := func(kind uint32, code, mods uint16, marked bool) {
+		t.Helper()
+		ev := cgEventCreateKeyboardEvent(0, code, kind != cgEventKeyUp && (kind != cgEventFlagsChanged || mods != 0))
+		if ev == 0 {
+			t.Fatal("failed to construct a key event")
+		}
+		defer cfRelease(ev)
+		cgEventSetFlags(ev, modsToMacFlags(mods))
+		if marked {
+			cgEventSetIntegerValueField(ev, cgFieldSourceUserData, darwinInputMark)
+		}
+		if !d.handleTap(42, kind, ev) {
+			record(ev)
+		}
+	}
+	press(cgEventKeyDown, 0x08, protocol.Control, false) // local Ctrl+C
+	press(cgEventKeyUp, 0x08, protocol.Control, false)
+	press(cgEventKeyDown, 0x09, protocol.Control, true)  // remote input bypasses the local map
+	press(cgEventKeyDown, 0x01, protocol.Control, false) // consumed by Seam
+	press(cgEventFlagsChanged, 0x3a, protocol.Alt, false)
+	press(cgEventKeyDown, 0x30, protocol.Alt, false)
+	press(cgEventKeyUp, 0x30, protocol.Alt, false)
+	press(cgEventFlagsChanged, 0x3a, 0, false)
+	press(cgEventFlagsChanged, 0x37, protocol.Super, false)
+	press(cgEventFlagsChanged, 0x37, 0, false)
+	want := []sample{
+		{0x08, protocol.Super}, {0x08, protocol.Super}, {0x09, protocol.Control},
+		{0x3a, protocol.Alt}, {0x37, protocol.Super}, {0x30, protocol.Super}, {0x30, protocol.Super},
+		{0x37, 0}, {0x3a, 0}, {0x37, protocol.Super}, {0x37, 0}, {0x7e, protocol.Control}, {0x7e, 0},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("local events %+v, want %+v", got, want)
+	}
+}
+
 func TestMacTrackpadDuringRemoteControl(t *testing.T) {
 	oldCreate, oldRelease, oldLocation := cgEventCreate, cfRelease, cgEventGetLocation
 	oldField, oldWarp := cgEventGetIntegerValueField, cgWarpMouseCursorPosition
@@ -297,7 +355,7 @@ func TestMacTrackpadDuringRemoteControl(t *testing.T) {
 	d.Wake()
 	d.Wake()
 	cursor = cgPoint{910, 595}
-	if !d.handleTap(cgEventMouseMoved, 2) || cursor != anchor || warps != 1 {
+	if !d.handleTap(0, cgEventMouseMoved, 2) || cursor != anchor || warps != 1 {
 		t.Fatalf("trackpad moved both cursors: local=%v warps=%d", cursor, warps)
 	}
 	if len(moves) != 1 || moves[0].Kind != protocol.Relative || moves[0].X != 10 || moves[0].Y != -5 {
@@ -305,11 +363,11 @@ func TestMacTrackpadDuringRemoteControl(t *testing.T) {
 	}
 	marked = true
 	for _, kind := range []uint32{cgEventMouseMoved, cgEventLeftMouseDragged, cgEventRightMouseDragged, cgEventOtherMouseDragged} {
-		if !d.handleTap(kind, 3) || len(moves) != 1 {
+		if !d.handleTap(0, kind, 3) || len(moves) != 1 {
 			t.Fatalf("late synthetic motion %d crossed the focus change", kind)
 		}
 	}
-	if d.handleTap(cgEventLeftMouseUp, 3) {
+	if d.handleTap(0, cgEventLeftMouseUp, 3) {
 		t.Fatal("button release blocked after crossing")
 	}
 	if err := d.Inject(protocol.Event{Kind: protocol.Move}); err != nil || warps != 1 {
@@ -319,7 +377,7 @@ func TestMacTrackpadDuringRemoteControl(t *testing.T) {
 	d.Wake()
 	d.Wake()
 	cursor = cgPoint{500, 200}
-	if d.handleTap(cgEventMouseMoved, 4) || cursor.X != 500 || len(moves) != 2 || moves[1].Kind != protocol.Move {
+	if d.handleTap(0, cgEventMouseMoved, 4) || cursor.X != 500 || len(moves) != 2 || moves[1].Kind != protocol.Move {
 		t.Fatal("local control did not resume")
 	}
 	if hidden != 1 || shown != 1 || reconnects != 0 {

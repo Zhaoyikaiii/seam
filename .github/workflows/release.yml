@@ -70,7 +70,7 @@ jobs:
           export PATH="$(go env GOPATH)/bin:$PATH"
           SIGN_ID="${APPLE_SIGNING_IDENTITY:--}"
           mygo build -o build -version "${GITHUB_REF_NAME}" -platform darwin/arm64,windows/amd64 -sign "${SIGN_ID}" -skip-dmg -skip-installer
-          codesign --verify --deep --strict "build/darwin-arm64/Seam.app"
+          SIGN_ID="$SIGN_ID" bash cmd/winkeys/embed.sh build/darwin-arm64/Seam.app
 
       - name: Package release archives and checksums
         run: |
