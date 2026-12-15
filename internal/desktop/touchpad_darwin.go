@@ -82,14 +82,14 @@ func initMultitouch() bool {
 		purego.RegisterLibFunc(&mtDeviceStart, mt, "MTDeviceStart")
 		purego.RegisterLibFunc(&mtDeviceStop, mt, "MTDeviceStop")
 
-		mtCallbackPtr = purego.NewCallback(func(_ uintptr, data uintptr, nFingers int32, _ float64, _ int32) int32 {
+		mtCallbackPtr = purego.NewCallback(func(_ uintptr, data *mtTouch, nFingers int32, _ float64, _ int32) int32 {
 			tp := activeDarwinTouchpad.Load()
-			if tp == nil || data == 0 || nFingers < 0 || nFingers > 32 {
+			if tp == nil || data == nil || nFingers < 0 || nFingers > 32 {
 				return 0
 			}
 			var contacts []TouchContact
 			if nFingers > 0 {
-				touches := unsafe.Slice((*mtTouch)(unsafe.Pointer(data)), int(nFingers))
+				touches := unsafe.Slice(data, int(nFingers))
 				contacts = make([]TouchContact, 0, len(touches))
 				for _, t := range touches {
 					if t.state != 4 { // 4 = actively touching surface
