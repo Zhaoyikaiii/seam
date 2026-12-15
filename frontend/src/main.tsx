@@ -588,7 +588,7 @@ function App() {
       if (st.latest?.isNewer) {
         notify(t("update.toast.checkedNew", { tag: st.latest.tag }));
       } else {
-        notify(t("update.toast.upToDate", { tag: st.currentTag || "v0.3.1" }));
+        notify(t("update.toast.upToDate", { tag: st.currentTag || "v0.3.2" }));
       }
     } catch (error) {
       notify(errorText(error), true);
@@ -881,7 +881,7 @@ function App() {
       id: "check-updates",
       section: t("palette.section.workspace"),
       title: t("update.cmd.check"),
-      hint: t("update.cmd.checkHint", { tag: status.update?.currentTag || "v0.3.1" }),
+      hint: t("update.cmd.checkHint", { tag: status.update?.currentTag || "v0.3.2" }),
       keywords: "update check version tag release github 更新 检查 版本",
       icon: RefreshCw,
       tone: "neutral",
@@ -1280,7 +1280,7 @@ function App() {
               {tab === "activity" && (
                 <div className="activity-view">
                   <UpdatePanel
-                    update={status.update ?? { currentVersion: "0.3.1", currentTag: "v0.3.1", platform: "", phase: "idle", canInstall: false }}
+                    update={status.update ?? { currentVersion: "0.3.2", currentTag: "v0.3.2", platform: "", phase: "idle", canInstall: false }}
                     onCheck={() => void checkUpdates()}
                     onInstallTag={(tag) => void installUpdateTag(tag)}
                     onRestart={() => void restartToUpdate()}
@@ -1342,7 +1342,7 @@ function App() {
                   ? `↻ ${status.update.selected?.tag || status.update.latest?.tag}`
                   : status.update?.latest?.isNewer
                     ? `↑ ${status.update.latest.tag}`
-                    : (status.update?.currentTag || "v0.3.1")}
+                    : (status.update?.currentTag || "v0.3.2")}
               </button>
               <button type="button" className="lang-chip" title={t("footer.langTitle")} onClick={handleToggleLang}>
                 {t("footer.langLabel")}

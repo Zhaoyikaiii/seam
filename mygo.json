@@ -2,7 +2,7 @@
   "name": "Seam",
   "identifier": "app.seam.desktop",
   "slug": "seam",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "main": "./cmd/seam",
   "icon": "cmd/seam/icon.png",
   "bindings": "frontend/src/generated.ts",
