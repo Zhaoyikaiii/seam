@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CornerDownLeft, Search, X, type LucideIcon } from "lucide-react";
 import { useI18n } from "./i18n";
+import { summonShortcutKeys } from "./keys";
 
 export type Command = {
   id: string;
@@ -35,10 +36,11 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function CommandPalette({ commands, status, shortcut, onDismiss, onToggleLang }: {
+export function CommandPalette({ commands, status, shortcut, mac, onDismiss, onToggleLang }: {
   commands: Command[];
   status: React.ReactNode;
   shortcut: boolean;
+  mac: boolean;
   onDismiss: () => void;
   onToggleLang: () => void;
 }) {
@@ -179,7 +181,7 @@ export function CommandPalette({ commands, status, shortcut, onDismiss, onToggle
           {shortcut && (
             <>
               <span className="footer-sep" />
-              <span className="summon-shortcut"><Keys items={["Ctrl", "Alt", "Space"]} /> {t("palette.summon")}</span>
+              <span className="summon-shortcut"><Keys items={summonShortcutKeys(mac)} /> {t("palette.summon")}</span>
             </>
           )}
         </div>

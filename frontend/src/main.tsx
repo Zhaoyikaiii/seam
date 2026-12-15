@@ -16,6 +16,7 @@ import { Brand, CommandPalette, Keys, type Command } from "./CommandPalette";
 import { DevicesView } from "./DevicesView";
 import { I18nProvider, useI18n } from "./i18n";
 import { KeymapEditor, describeBindingAction, formatBindingKeys } from "./KeymapEditor";
+import { formatChordText, isMacOS, primaryModKey } from "./keys";
 import { MiniLayoutPreview, describeRelativeDirection } from "./LayoutPreview";
 import { RoutingMatrix, formatRouteTarget } from "./RoutingMatrix";
 import { addCell, availableCell, directions, moveScreen, validateLayout, validateName } from "./layout";
@@ -125,12 +126,14 @@ function App() {
   }
 
   const layout = draft.layout;
+  const mac = isMacOS(status.localOs);
+  const mod = primaryModKey(mac);
   const localName = status.localName || layout.primary;
   const routing = status.routing?.pointer ? status.routing : draft.routing;
   const presets = draft.presets ?? [];
   const layoutPresets = draft.layoutPresets ?? [];
   const activeLayoutId = status.activeLayoutId || draft.activeLayoutId || "";
-  const keymap: Keymap = draft.keymap ?? { leader: "Ctrl+Alt+L", timeoutMs: 1500, bindings: [] };
+  const keymap: Keymap = draft.keymap ?? { leader: mac ? "Super+Alt+L" : "Ctrl+Alt+L", timeoutMs: 1500, bindings: [] };
   const dirty = JSON.stringify({ ...draft, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, trustedPeers: null }) !==
     JSON.stringify({ ...workspace.config, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, trustedPeers: null });
 
@@ -576,7 +579,7 @@ function App() {
       (routing.audio.enabled && routing.audio.target === b.target)
     );
     const active = isActivePreset || isActiveLayout || isActivePointer || isActiveAudio;
-    const keys = formatBindingKeys(b, keymap.leader);
+    const keys = formatBindingKeys(b, keymap.leader, mac);
     const matchedLayout = b.action === "apply_layout" ? layoutPresets.find((lp) => lp.id === b.target) : undefined;
     const desc = describeBindingAction(b, presets, localName, t, layoutPresets);
     return {
@@ -618,7 +621,7 @@ function App() {
         .map(([name, c]) => `${name} (${describeRelativeDirection(c.column - origin.column, c.row - origin.row, t)})`)
         .join(" · ");
       const bound = keymap.bindings.find((b) => b.action === "apply_layout" && b.target === lp.id);
-      const keys = bound ? formatBindingKeys(bound, keymap.leader) : [];
+      const keys = bound ? formatBindingKeys(bound, keymap.leader, mac) : [];
       const isActive = activeLayoutId === lp.id;
       return {
         id: `layout-preset-${lp.id}`,
@@ -650,7 +653,7 @@ function App() {
     .filter((p) => !pinnedPresetIds.has(p.id))
     .map((preset) => {
       const bound = keymap.bindings.find((b) => b.action === "apply_preset" && b.target === preset.id);
-      const keys = bound ? formatBindingKeys(bound, keymap.leader) : [];
+      const keys = bound ? formatBindingKeys(bound, keymap.leader, mac) : [];
       return {
         id: `preset-${preset.id}`,
         section: t("palette.section.presets"),
@@ -679,7 +682,7 @@ function App() {
       keywords: "nearby pair connect discover lan 附近 设备 发现 配对 连接",
       icon: Radar,
       tone: connections > 0 ? "green" : "neutral",
-      keys: ["Ctrl", "4"],
+      keys: [mod, "4"],
       run: () => { void Controller.refreshDiscovery().catch(() => {}); navigate("connection"); },
     },
     {
@@ -690,18 +693,18 @@ function App() {
       keywords: "routing matrix profile preset 路由 矩阵 配置 预设 设置 settings",
       icon: Sliders,
       tone: "neutral",
-      keys: ["Ctrl", "1"],
+      keys: [mod, "1"],
       run: () => navigate("routing"),
     },
     {
       id: "keymap",
       section: t("palette.section.workspace"),
       title: t("palette.cmd.keymapTitle"),
-      hint: t("palette.cmd.keymapSub", { leader: keymap.leader || t("common.none") }),
+      hint: t("palette.cmd.keymapSub", { leader: formatChordText(keymap.leader, mac) || t("common.none") }),
       keywords: "leader keymap hotkey shortcut 快捷键 前导键 组合键 指令",
       icon: CommandIcon,
       tone: "neutral",
-      keys: ["Ctrl", "2"],
+      keys: [mod, "2"],
       run: () => navigate("keymap"),
     },
     {
@@ -712,7 +715,7 @@ function App() {
       keywords: "layout screen monitor 屏幕 布局",
       icon: LayoutGrid,
       tone: "neutral",
-      keys: ["Ctrl", "3"],
+      keys: [mod, "3"],
       searchOnly: true,
       run: () => navigate("layout"),
     },
@@ -724,7 +727,7 @@ function App() {
       keywords: "activity log error 日志 状态",
       icon: ListChecks,
       tone: "neutral",
-      keys: ["Ctrl", "5"],
+      keys: [mod, "5"],
       searchOnly: true,
       run: () => navigate("activity"),
     },
@@ -777,7 +780,7 @@ function App() {
     ? t("footer.audioTo", { target: routing.audio.target === localName ? t("common.local") : routing.audio.target })
     : t("footer.audioOff");
   const footerSummary = t("footer.summary", {
-    leader: keymap.leader || t("common.none"),
+    leader: formatChordText(keymap.leader, mac) || t("common.none"),
     ptr: shortPtr,
     audio: shortAudio,
   });
@@ -827,6 +830,7 @@ function App() {
           commands={commands}
           status={summary}
           shortcut={shortcut}
+          mac={mac}
           onDismiss={() => void Panel.dismiss()}
           onToggleLang={handleToggleLang}
         />
@@ -911,6 +915,7 @@ function App() {
                   presets={presets}
                   keymap={keymap}
                   status={status}
+                  mac={mac}
                   onChangeRouting={(next) => void updateRouting(next)}
                   onApplyPreset={(id) => void applyPreset(id)}
                   onCreatePreset={() => setPresetModal({ mode: "create" })}
@@ -927,6 +932,7 @@ function App() {
                   layoutPresets={layoutPresets}
                   devices={devices}
                   localName={localName}
+                  mac={mac}
                   onSaveKeymap={(next) => void saveKeymap(next)}
                   onResetKeymap={() => void resetKeymap()}
                   onRunBinding={(id) => void runBinding(id)}
@@ -940,7 +946,7 @@ function App() {
                       {layoutPresets.map((lp) => {
                         const active = activeLayoutId === lp.id;
                         const bound = keymap.bindings.find((b) => b.action === "apply_layout" && b.target === lp.id);
-                        const keys = bound ? formatBindingKeys(bound, keymap.leader) : [];
+                        const keys = bound ? formatBindingKeys(bound, keymap.leader, mac) : [];
                         return (
                           <div key={lp.id} className={`preset-chip ${active ? "active" : ""}`}>
                             <button type="button" className="preset-trigger" onClick={() => void applyLayoutPreset(lp.id)}>
@@ -1128,7 +1134,7 @@ function App() {
                 <>
                   <button type="button" className="footer-action primary" onClick={() => void saveConfig()}>
                     <span>{t("common.save")}</span>
-                    <Keys items={["Ctrl", "S"]} />
+                    <Keys items={[mod, "S"]} />
                   </button>
                   <span className="footer-sep" />
                 </>
@@ -1144,7 +1150,7 @@ function App() {
               <span className="footer-sep" />
               <button type="button" className="footer-action" onClick={() => setTab("commands")}>
                 <span>{t("footer.commands")}</span>
-                <Keys items={["Ctrl", "K"]} />
+                <Keys items={[mod, "K"]} />
               </button>
               <span className="footer-sep" />
               <button type="button" className="footer-action" onClick={() => setTab("commands")}>

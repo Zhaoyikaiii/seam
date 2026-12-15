@@ -1159,8 +1159,10 @@ func (n *Node) handleInput(e protocol.Event) desktop.Decision {
 
 	// Handle Leader Key sequences & arbitrary direct hotkeys regardless of local/captured focus.
 	if e.Kind == protocol.KeyDown {
-		// Always preserve safety escape (Ctrl+Alt+F12) & panel launcher (Ctrl+Alt+Space).
-		if e.Mods&(protocol.Control|protocol.Alt) == protocol.Control|protocol.Alt {
+		// Always preserve safety escape (Ctrl+Alt+F12 / Cmd+Option+F12) & panel launcher (Ctrl+Alt+Space / Cmd+Option+Space).
+		hasSystemMods := e.Mods&(protocol.Control|protocol.Alt) == protocol.Control|protocol.Alt ||
+			e.Mods&(protocol.Super|protocol.Alt) == protocol.Super|protocol.Alt
+		if hasSystemMods {
 			if e.Key == protocol.KeyF12 {
 				n.leaderActive = false
 				n.leaderTokens = nil

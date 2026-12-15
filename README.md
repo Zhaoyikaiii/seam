@@ -6,7 +6,7 @@ A cross-platform peripheral routing and sharing tool built with Go, React, and M
 
 ### Unified Keyboard-First Panel
 - Single fixed-size (`780 × 520`) frameless dark window across all views (Command Palette, Routing & Profiles, Keymap, Screen Layout, Nearby Devices, and Activity Log) with no window resizing jumps.
-- Global toggle via **`Ctrl + Alt + Space`**, instant keyboard navigation across views with **`Tab` / `Shift + Tab`** and **`Ctrl + 1`–`5`**.
+- Global toggle via **`Ctrl + Alt + Space`** (Windows / Linux) or **`⌘ + ⌥ + Space`** (macOS), with instant keyboard navigation across views via **`Tab` / `Shift + Tab`** and **`Ctrl + 1`–`5`** / **`⌘ + 1`–`5`**.
 - Built-in **English / Chinese (`EN / 中`)** switching from the header/footer toggle or directly inside the command palette.
 
 ### Zero-Config LAN Discovery & 1-Click Pairing
@@ -22,10 +22,10 @@ A cross-platform peripheral routing and sharing tool built with Go, React, and M
 - **Saved Profiles**: Save pointer, keyboard, and audio combinations as named profiles and switch live without disconnecting.
 
 ### Leader Key Sequences & Custom Commands
-- Configure any **Leader key** (default `Ctrl + Alt + L`, customizable via built-in key recorder) and timeout.
+- Configure any **Leader key** (defaults to `Ctrl + Alt + L` on Windows / Linux and `⌘ + ⌥ + L` on macOS, customizable via the built-in key recorder) and timeout.
 - Bind arbitrary multi-key Leader sequences (e.g. `Leader m r`, `Leader a l`, `Leader a t`) or direct global hotkeys to routing actions, saved profiles, or screen layouts.
 - Reorder and pin custom commands to control their exact order in the command palette, with a live **Which-Key HUD** showing available follow-up keys during Leader mode.
-- **`Ctrl + Alt + F12`** always reclaims full local control immediately.
+- **`Ctrl + Alt + F12`** / **`⌘ + ⌥ + F12`** always reclaims full local control immediately.
 
 ### Saved Screen Positions & Live Command Palette Preview
 - Arrange screens by dragging in the **Layout** tab and save common relative positions (e.g., remote on the right, left, or below).
@@ -34,17 +34,19 @@ A cross-platform peripheral routing and sharing tool built with Go, React, and M
 
 ## Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl + Alt + Space` | Toggle the command palette globally |
-| `Ctrl + Alt + L` (customizable) | Trigger **Leader** mode, followed by any configured key sequence |
-| `Ctrl + Alt + F12` | Emergency reclaim of pointer and keyboard to local machine |
-| `↑` / `↓` & `Enter` | Navigate, preview, and execute commands |
-| `Tab` / `Shift + Tab` | Cycle workspace tabs (`Ctrl + Tab` works inside text inputs) |
-| `Ctrl + 1` – `Ctrl + 5` | Jump to Routing / Keymap / Layout / Devices / Activity |
-| `Ctrl + K` | Focus or return to command search |
-| `Ctrl + S` | Save layout or configuration changes |
-| `Esc` | Clear search, return to command palette, or hide panel |
+All shortcut hints in the UI automatically adapt to your operating system (`Ctrl`/`Alt` on Windows & Linux, `⌘`/`⌥` on macOS).
+
+| Windows / Linux | macOS | Action |
+| --- | --- | --- |
+| `Ctrl + Alt + Space` | `⌘ + ⌥ + Space` | Toggle the command palette globally |
+| `Ctrl + Alt + L` *(customizable)* | `⌘ + ⌥ + L` *(customizable)* | Trigger **Leader** mode, followed by any configured key sequence |
+| `Ctrl + Alt + F12` | `⌘ + ⌥ + F12` | Emergency reclaim of pointer and keyboard to local machine |
+| `↑` / `↓` & `Enter` | `↑` / `↓` & `Enter` | Navigate, preview, and execute commands |
+| `Tab` / `Shift + Tab` | `Tab` / `Shift + Tab` | Cycle workspace tabs (`Ctrl + Tab` works inside text inputs) |
+| `Ctrl + 1` – `Ctrl + 5` | `⌘ + 1` – `⌘ + 5` | Jump to Routing / Keymap / Layout / Devices / Activity |
+| `Ctrl + K` | `⌘ + K` | Focus or return to command search |
+| `Ctrl + S` | `⌘ + S` | Save layout or configuration changes |
+| `Esc` | `Esc` | Clear search, return to command palette, or hide panel |
 
 ## Development & Build
 

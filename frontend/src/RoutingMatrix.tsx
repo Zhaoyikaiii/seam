@@ -21,6 +21,7 @@ type Props = {
   presets: Preset[];
   keymap: Keymap;
   status: Status;
+  mac: boolean;
   onChangeRouting: (next: RoutingState) => void;
   onApplyPreset: (id: string) => void;
   onCreatePreset: () => void;
@@ -45,7 +46,7 @@ export function formatRouteTarget(
 }
 
 export function RoutingMatrix({
-  devices, localName, routing, presets, keymap, status,
+  devices, localName, routing, presets, keymap, status, mac,
   onChangeRouting, onApplyPreset, onCreatePreset, onEditPreset, onOverwritePreset, onDeletePreset,
 }: Props) {
   const { t } = useI18n();
@@ -70,7 +71,7 @@ export function RoutingMatrix({
 
   function presetKeys(presetId: string): string[] {
     const bound = keymap.bindings.find((b) => b.action === "apply_preset" && b.target === presetId);
-    return bound ? formatBindingKeys(bound, keymap.leader) : [];
+    return bound ? formatBindingKeys(bound, keymap.leader, mac) : [];
   }
 
   const audioLevelPct = Math.round(Math.min(1, Math.max(0, status.audio.level)) * 100);

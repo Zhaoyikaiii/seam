@@ -5,6 +5,7 @@ import {
 import type { KeyBinding, Keymap, LayoutPreset, Preset } from "./generated";
 import { Keys } from "./CommandPalette";
 import { useI18n, type TranslationKey } from "./i18n";
+import { formatChordText, formatChordTokens } from "./keys";
 import { formatRouteTarget } from "./RoutingMatrix";
 
 export const ACTION_IDS = [
@@ -26,15 +27,16 @@ type Props = {
   layoutPresets: LayoutPreset[];
   devices: DeviceRef[];
   localName: string;
+  mac: boolean;
   onSaveKeymap: (next: Keymap) => void;
   onResetKeymap: () => void;
   onRunBinding: (id: string) => void;
 };
 
-export function formatBindingKeys(binding: KeyBinding, leader: string): string[] {
+export function formatBindingKeys(binding: KeyBinding, leader: string, mac = false): string[] {
   if (!binding.sequence.trim()) return [];
   if (binding.mode === "chord") {
-    return binding.sequence.split("+").filter(Boolean);
+    return formatChordTokens(binding.sequence, mac);
   }
   const seq = binding.sequence.trim().split(/\s+/).map((tok) => tok.length === 1 ? tok.toUpperCase() : tok);
   return [leader ? "Leader" : "Seq", ...seq];
@@ -113,7 +115,7 @@ function keyEventToChord(event: KeyboardEvent): string {
   return parts.join("+");
 }
 
-export function KeymapEditor({ keymap, presets, layoutPresets, devices, localName, onSaveKeymap, onResetKeymap, onRunBinding }: Props) {
+export function KeymapEditor({ keymap, presets, layoutPresets, devices, localName, mac, onSaveKeymap, onResetKeymap, onRunBinding }: Props) {
   const { t } = useI18n();
   const [recordingLeader, setRecordingLeader] = useState(false);
   const [editing, setEditing] = useState<KeyBinding | null>(null);
@@ -189,7 +191,7 @@ export function KeymapEditor({ keymap, presets, layoutPresets, devices, localNam
           <div>
             <div className="leader-title-row">
               <h2>{t("keymap.leaderTitle")}</h2>
-              {keymap.leader ? <Keys items={keymap.leader.split("+")} /> : <span className="muted-inline">{t("common.none")}</span>}
+              {keymap.leader ? <Keys items={formatChordTokens(keymap.leader, mac)} /> : <span className="muted-inline">{t("common.none")}</span>}
             </div>
             <p>{t("keymap.leaderDesc")}</p>
           </div>
@@ -234,7 +236,7 @@ export function KeymapEditor({ keymap, presets, layoutPresets, devices, localNam
 
         <div className="bindings-list">
           {keymap.bindings.map((binding, index) => {
-            const keys = formatBindingKeys(binding, keymap.leader);
+            const keys = formatBindingKeys(binding, keymap.leader, mac);
             const desc = describeBindingAction(binding, presets, localName, t, layoutPresets);
             return (
               <div key={binding.id} className="binding-row">
@@ -313,6 +315,7 @@ export function KeymapEditor({ keymap, presets, layoutPresets, devices, localNam
           layoutPresets={layoutPresets}
           devices={devices}
           localName={localName}
+          mac={mac}
           onClose={() => { setEditing(null); setCreating(false); }}
           onSave={upsertBinding}
         />
@@ -321,7 +324,7 @@ export function KeymapEditor({ keymap, presets, layoutPresets, devices, localNam
   );
 }
 
-function BindingModal({ initial, isNew, leader, presets, layoutPresets, devices, localName, onClose, onSave }: {
+function BindingModal({ initial, isNew, leader, presets, layoutPresets, devices, localName, mac, onClose, onSave }: {
   initial: KeyBinding;
   isNew: boolean;
   leader: string;
@@ -329,6 +332,7 @@ function BindingModal({ initial, isNew, leader, presets, layoutPresets, devices,
   layoutPresets: LayoutPreset[];
   devices: DeviceRef[];
   localName: string;
+  mac: boolean;
   onClose: () => void;
   onSave: (binding: KeyBinding) => void;
 }) {
@@ -440,17 +444,17 @@ function BindingModal({ initial, isNew, leader, presets, layoutPresets, devices,
               value={form.mode}
               onChange={(e) => { setRecording(false); setForm({ ...form, mode: e.target.value, sequence: "" }); }}
             >
-              <option value="leader">{t("keymap.modeLeader", { leader: leader || "Leader" })}</option>
+              <option value="leader">{t("keymap.modeLeader", { leader: formatChordText(leader, mac) || "Leader" })}</option>
               <option value="chord">{t("keymap.modeChord")}</option>
             </select>
           </label>
 
           <label className="field">
-            {form.mode === "leader" ? t("keymap.seqFieldLeader") : t("keymap.seqFieldChord")}
+            {form.mode === "leader" ? t("keymap.seqFieldLeader") : t("keymap.seqFieldChord", { example: mac ? "⌘+⌥+M" : "Ctrl+Alt+M" })}
             <div className="inline-edit">
               <input
                 value={form.sequence}
-                placeholder={form.mode === "leader" ? t("keymap.seqPlaceholderLeader") : t("keymap.seqPlaceholderChord")}
+                placeholder={form.mode === "leader" ? t("keymap.seqPlaceholderLeader") : t("keymap.seqPlaceholderChord", { example: mac ? "Super+Alt+M" : "Ctrl+Alt+M" })}
                 onChange={(e) => setForm({ ...form, sequence: e.target.value })}
               />
               <button

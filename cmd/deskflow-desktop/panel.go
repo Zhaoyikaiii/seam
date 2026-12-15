@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const panelShortcut = "Ctrl+Alt+Space"
+const panelShortcut = "CmdOrCtrl+Alt+Space"
 
 //go:embed icon.png
 var trayIcon []byte

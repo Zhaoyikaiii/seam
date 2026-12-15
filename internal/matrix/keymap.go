@@ -3,6 +3,7 @@
 package matrix
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -89,6 +90,15 @@ func (k *Keymap) Clean() {
 	}
 }
 
+// DefaultLeader returns an OS-native default Leader chord:
+// Cmd+Option+L on macOS (Super+Alt+L) and Ctrl+Alt+L on Windows/Linux.
+func DefaultLeader() string {
+	if runtime.GOOS == "darwin" {
+		return "Super+Alt+L"
+	}
+	return "Ctrl+Alt+L"
+}
+
 // DefaultKeymap creates a minimal, focused Leader Key setup centered on
 // choosing which pointer drives edge-crossing and where audio converges.
 func DefaultKeymap(localName, remoteName string) Keymap {
@@ -96,7 +106,7 @@ func DefaultKeymap(localName, remoteName string) Keymap {
 		remoteName = "macbook"
 	}
 	km := Keymap{
-		Leader:    "Ctrl+Alt+L",
+		Leader:    DefaultLeader(),
 		TimeoutMs: 1500,
 		Bindings: []KeyBinding{
 			{ID: "ptr-any", Label: "指针 · 任意设备跨屏", Mode: BindModeLeader, Sequence: "m a", Action: ActionSetPointer, Source: RouteAny, Target: RouteEdge, Pinned: true},
@@ -234,6 +244,12 @@ func parseChord(raw string) parsedChord {
 			mods |= protocol.Shift
 		case "super", "meta", "cmd", "command", "win":
 			mods |= protocol.Super
+		case "cmdorctrl", "mod":
+			if runtime.GOOS == "darwin" {
+				mods |= protocol.Super
+			} else {
+				mods |= protocol.Control
+			}
 		default:
 			keyTok = p
 		}
