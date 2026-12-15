@@ -1,0 +1,6 @@
+/bin/
+/.mygo/
+/frontend/dist/
+/frontend/node_modules/
+*.exe
+*.key

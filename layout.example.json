@@ -1,0 +1,7 @@
+{
+  "primary": "main",
+  "screens": {
+    "main": { "column": 0, "row": 0 },
+    "laptop": { "column": 1, "row": 0 }
+  }
+}

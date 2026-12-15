@@ -1,0 +1,14 @@
+{
+  "name": "Deskflow Go",
+  "identifier": "app.deskflow.go",
+  "slug": "deskflow-go-desktop",
+  "version": "0.2.1",
+  "main": "./cmd/deskflow-desktop",
+  "icon": "cmd/deskflow-desktop/icon.png",
+  "bindings": "frontend/src/generated.ts",
+  "buildCommand": "npm --prefix frontend run build",
+  "frontendDist": "frontend/dist",
+  "out": "bin/desktop-panel",
+  "devUrl": "http://127.0.0.1:5184",
+  "devCommand": "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5184 --strictPort"
+}
