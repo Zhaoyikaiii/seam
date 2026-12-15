@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"deskflow-go/internal/desktopapp"
 	"deskflow-go/internal/matrix"
@@ -20,15 +21,23 @@ var trayIcon []byte
 var PanelOpened = mygo.NewEvent[bool]("panel-opened")
 var PanelHidden = mygo.NewEvent[bool]("panel-hidden")
 
+const (
+	blurGraceAfterShow    = 150 * time.Millisecond
+	trayBounceSuppression = 250 * time.Millisecond
+)
+
 // Panel binds the resident window actions used by the React command palette.
 type Panel struct {
-	controller *desktopapp.Controller
-	window     *mygo.Window
-	tray       *mygo.Tray
-	shortcut   bool
-	accel      string
-	expanded   bool
-	quitting   bool
+	controller     *desktopapp.Controller
+	window         *mygo.Window
+	tray           *mygo.Tray
+	shortcut       bool
+	accel          string
+	expanded       bool
+	quitting       bool
+	hiding         bool
+	shownAt        time.Time
+	hiddenByBlurAt time.Time
 }
 
 func (p *Panel) ready(controller *desktopapp.Controller) {
@@ -47,7 +56,7 @@ func (p *Panel) ready(controller *desktopapp.Controller) {
 		log.Printf("tray unavailable: %v", err)
 	} else {
 		p.tray = tray
-		p.tray.OnClick(p.toggle)
+		p.tray.OnClick(p.toggleFromTray)
 	}
 
 	accel := controller.PanelShortcut()
@@ -70,6 +79,7 @@ func (p *Panel) ready(controller *desktopapp.Controller) {
 			p.hide()
 		}
 	})
+	p.window.OnBlur(p.handleBlur)
 	p.show()
 }
 
@@ -89,6 +99,8 @@ func (p *Panel) show() {
 	}
 	p.expanded = false
 	p.resize()
+	p.shownAt = time.Now()
+	p.hiddenByBlurAt = time.Time{}
 	p.window.Show()
 	p.window.Focus()
 	_ = PanelOpened.Emit(p.window, true)
@@ -102,7 +114,35 @@ func (p *Panel) toggle() {
 	}
 }
 
+func (p *Panel) toggleFromTray() {
+	if p.window != nil && p.window.IsVisible() {
+		p.hide()
+		return
+	}
+	if !p.hiddenByBlurAt.IsZero() && time.Since(p.hiddenByBlurAt) < trayBounceSuppression {
+		p.hiddenByBlurAt = time.Time{}
+		return
+	}
+	p.show()
+}
+
+func (p *Panel) handleBlur() {
+	if p.window == nil || p.quitting || p.hiding || !p.resident() || !p.window.IsVisible() {
+		return
+	}
+	if !p.shownAt.IsZero() && time.Since(p.shownAt) < blurGraceAfterShow {
+		return
+	}
+	p.hiddenByBlurAt = time.Now()
+	p.hide()
+}
+
 func (p *Panel) hide() {
+	if p.window == nil || p.hiding {
+		return
+	}
+	p.hiding = true
+	defer func() { p.hiding = false }()
 	p.window.Hide()
 	_ = PanelHidden.Emit(p.window, true)
 }
