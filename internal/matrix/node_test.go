@@ -536,10 +536,22 @@ func TestAnyKeyboardFollowsPointerAcrossBothMachines(t *testing.T) {
 	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
 		return e.Kind == protocol.KeyDown && e.Key == 'w'
 	})
+	// Losing keyboard focus while Win is held must release Command on
+	// the Mac, even when the physical key-up happens back on Windows.
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 0xefeb, ID: 0x5b, Mods: protocol.Super}
+	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.KeyDown && e.Key == 0xefeb
+	})
 
 	// 2. Mac trackpad crosses left edge -> moves cursor onto windows!
 	// Now cursor is on windows -> Mac keyboard types 'm' and it arrives on windows!
 	macDev.events <- protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 0, Y: 500}}
+	released := waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.KeyUp && e.Key == 0xefeb
+	})
+	if released.Mods != 0 {
+		t.Fatalf("Win remained held on focus loss: %+v", released)
+	}
 	deadline = time.Now().Add(3 * time.Second)
 	for macNode.Snapshot().KeyboardFocus != "windows" || winNode.Snapshot().KeyboardFocus != "windows" {
 		if time.Now().After(deadline) {

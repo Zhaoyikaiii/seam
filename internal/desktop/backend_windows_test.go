@@ -3,11 +3,39 @@
 package desktop
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"seam/internal/protocol"
 )
+
+func TestWinTabForwardsModifierRelease(t *testing.T) {
+	for _, vk := range []uint32{0x5b, 0x5c} {
+		var got []protocol.Event
+		d := winDesktop{captureKeyboard: true, handle: func(e protocol.Event) Decision {
+			got = append(got, e)
+			return Decision{CaptureKeyboard: true}
+		}}
+		for _, key := range []hookKey{
+			{vk: vk, flags: 1}, {vk: 9}, {vk: 9, flags: 0x80}, {vk: vk, flags: 0x81},
+		} {
+			if !d.keyEvent(&key) {
+				t.Fatal("Win+Tab leaked to the local desktop")
+			}
+		}
+		super := uint16(0xefeb + vk - 0x5b)
+		want := []protocol.Event{
+			{Kind: protocol.KeyDown, ID: uint16(vk), Key: super, Mods: protocol.Super, Count: 1},
+			{Kind: protocol.KeyDown, ID: 9, Key: 0xef09, Mods: protocol.Super, Count: 1},
+			{Kind: protocol.KeyUp, ID: 9, Key: 0xef09, Mods: protocol.Super, Count: 1},
+			{Kind: protocol.KeyUp, ID: uint16(vk), Key: super, Count: 1},
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("Win+Tab on %#x produced %+v", vk, got)
+		}
+	}
+}
 
 func TestObserveLocalPointer(t *testing.T) {
 	var events []protocol.Event

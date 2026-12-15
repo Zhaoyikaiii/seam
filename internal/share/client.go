@@ -99,6 +99,7 @@ func clientSession(conn net.Conn, name string, device desktop.Desktop, clipboard
 	release := func() {
 		for _, e := range keys {
 			e.Kind = protocol.KeyUp
+			e.Mods = 0
 			_ = device.Inject(e)
 		}
 		for _, e := range buttons {

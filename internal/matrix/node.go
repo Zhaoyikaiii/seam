@@ -1059,6 +1059,7 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 	releaseKeys := func() {
 		for _, e := range injectedKeys {
 			e.Kind = protocol.KeyUp
+			e.Mods = 0
 			_ = n.device.Inject(e)
 		}
 		clear(injectedKeys)

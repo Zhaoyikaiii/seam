@@ -3,10 +3,61 @@
 package desktop
 
 import (
+	"slices"
 	"testing"
 
 	"seam/internal/protocol"
+
+	"github.com/ebitengine/purego"
 )
+
+func TestWinTabReleasesMacAppSwitcher(t *testing.T) {
+	if err := loadDarwinFrameworks(); err != nil {
+		t.Fatal(err)
+	}
+	cg, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_LAZY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer purego.Dlclose(cg)
+	var eventType func(uintptr) uint32
+	purego.RegisterLibFunc(&eventType, cg, "CGEventGetType")
+	oldPost := cgEventPost
+	t.Cleanup(func() { cgEventPost = oldPost })
+	type keyEvent struct {
+		kind uint32
+		code int64
+		mods uint16
+	}
+	for super, command := range map[uint16]int64{0xefeb: 0x37, 0xefec: 0x36} {
+		var got []keyEvent
+		cgEventPost = func(_ uint32, ev uintptr) {
+			got = append(got, keyEvent{eventType(ev), cgEventGetIntegerValueField(ev, cgFieldKeyboardKeycode), macFlagsToMods(cgEventGetFlags(ev))})
+		}
+		var d darwinDesktop
+		for _, e := range []protocol.Event{
+			{Kind: protocol.KeyDown, Key: super, Mods: protocol.Super},
+			{Kind: protocol.KeyDown, Key: 0xef09, Mods: protocol.Super},
+			{Kind: protocol.KeyUp, Key: 0xef09, Mods: protocol.Super},
+			{Kind: protocol.KeyDown, Key: 0xef09, Mods: protocol.Super},
+			{Kind: protocol.KeyUp, Key: 0xef09, Mods: protocol.Super},
+			{Kind: protocol.KeyUp, Key: super},
+		} {
+			if err := d.Inject(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := []keyEvent{
+			{cgEventFlagsChanged, command, protocol.Super},
+			{cgEventKeyDown, 0x30, protocol.Super}, {cgEventKeyUp, 0x30, protocol.Super},
+			{cgEventKeyDown, 0x30, protocol.Super}, {cgEventKeyUp, 0x30, protocol.Super},
+			{cgEventFlagsChanged, command, 0},
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("Win key %#x: got %+v, want %+v", super, got, want)
+		}
+	}
+}
 
 func TestMacTrackpadDuringRemoteControl(t *testing.T) {
 	oldCreate, oldRelease, oldLocation := cgEventCreate, cfRelease, cgEventGetLocation

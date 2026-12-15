@@ -515,9 +515,8 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 		}
 		ev := cgEventCreateKeyboardEvent(0, code, e.Kind != protocol.KeyUp)
 		if ev != 0 {
-			if flags := modsToMacFlags(e.Mods); flags != 0 {
-				cgEventSetFlags(ev, flags)
-			}
+			// A zero mask explicitly clears the last remote modifier.
+			cgEventSetFlags(ev, modsToMacFlags(e.Mods))
 			post(ev)
 		}
 	case protocol.Gesture:
