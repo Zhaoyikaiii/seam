@@ -73,6 +73,8 @@ Download from [GitHub Releases](https://github.com/Zhaoyikaiii/deskflow-go/relea
 - **Pointer (Mouse / Trackpad)**: Crosses screen edges seamlessly by default. Choose any device or a specific computer's mouse/trackpad to drive edge-crossing, or optionally lock pointer control to a single screen.
 - **Keyboard Follow**: Any connected computer's keyboard automatically types into whichever screen the cursor is currently on, kept in sync across peers via live focus updates (`MFOC`).
 - **Low-Latency Audio Convergence**: Streams 48 kHz stereo 10 ms PCM audio over LAN and mixes multiple sources into a single target computer's speakers/headphones, with optional source muting to prevent echo.
+- **Cross-OS Multi-Finger Touchpad Gestures**: Captures 3-/4-finger swipes on Windows Precision Touchpads (Raw Input HID) and macOS Trackpads (`MultitouchSupport`, zero CGO) and maps them to native actions on whichever computer holds the pointer (e.g. macOS Mission Control ↔ Windows Task View / App Switcher / Virtual Desktops).
+- **Built-in Tag-Based Self-Updater**: Checks GitHub release tags without API rate limits, verifies `SHA256SUMS.txt`, and supports 1-click latest or custom-tag in-place updates on macOS & Windows.
 - **Saved Profiles**: Save pointer, keyboard, and audio combinations as named profiles and switch live without disconnecting.
 
 ### Leader Key Sequences & Custom Commands
