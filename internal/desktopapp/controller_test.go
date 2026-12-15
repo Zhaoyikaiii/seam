@@ -23,11 +23,11 @@ func (s *stubDesktop) Capture(ctx context.Context, _ func(protocol.Event) deskto
 	<-ctx.Done()
 	return nil
 }
-func (s *stubDesktop) Wake()                         {}
-func (s *stubDesktop) Inject(protocol.Event) error   { return nil }
+func (s *stubDesktop) Wake()                          {}
+func (s *stubDesktop) Inject(protocol.Event) error    { return nil }
 func (s *stubDesktop) ReadClipboard() (string, error) { return "", nil }
-func (s *stubDesktop) WriteClipboard(string) error   { return nil }
-func (s *stubDesktop) Close()                        {}
+func (s *stubDesktop) WriteClipboard(string) error    { return nil }
+func (s *stubDesktop) Close()                         {}
 
 func TestSaveDoesNotDeadlockWithLiveNode(t *testing.T) {
 	dir := t.TempDir()
@@ -117,5 +117,16 @@ func TestStripLegacyPlaceholderMacbookOnLoad(t *testing.T) {
 	}
 	if len(loaded.LayoutPresets) != 0 {
 		t.Fatalf("expected legacy macbook layout presets to be cleared, got %+v", loaded.LayoutPresets)
+	}
+}
+
+func TestLocalNameAfterLayoutSync(t *testing.T) {
+	for _, tc := range []struct{ name, primary, want string }{
+		{"mac", "windows", "mac"}, {"", "windows", "windows"}, {"", "", "main"},
+	} {
+		cfg := Config{Name: tc.name, Layout: share.Layout{Primary: tc.primary}}
+		if got := cfg.localName(); got != tc.want {
+			t.Errorf("name=%q primary=%q: got %q, want %q", tc.name, tc.primary, got, tc.want)
+		}
 	}
 }

@@ -47,6 +47,8 @@ brew install --cask --no-quarantine seam
 
 *(On first launch, grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** so Seam can capture and forward pointer/keyboard events.)*
 
+To send Mac audio, select the paired computer as the audio target and allow Seam to record system audio in System Settings → Privacy & Security → Screen & System Audio Recording. A locally re-signed build may need fresh Accessibility and Input Monitoring grants. Reopen Seam after granting access. Leave source muting off until you hear the test sound at the destination.
+
 ### Windows (x64)
 
 **One-line PowerShell install** (downloads latest release, verifies SHA-256, installs to `%LOCALAPPDATA%\Programs\Seam`, unblocks the binary, and creates a Start Menu shortcut):
@@ -155,7 +157,7 @@ go test -race ./...
 ## Platform Support
 
 - **Windows**: Pure Go low-level input hooks (`WH_MOUSE_LL` / `WH_KEYBOARD_LL`), Raw Input Precision Touchpad HID gestures, `SendInput`, WASAPI Loopback audio capture, and `waveOut` mixed playback (zero CGO).
-- **macOS**: Pure Go (`purego`) CoreGraphics `CGEventTap` / `CGEventPost`, `MultitouchSupport` multi-finger gestures, clipboard via `pbpaste`/`pbcopy`, and AudioToolbox `AudioQueue` playback (zero CGO; requires Accessibility / Input Monitoring permissions; Core Audio Process Tap detection included for macOS 14.2+).
+- **macOS**: Pure Go (`purego`) CoreGraphics `CGEventTap` / `CGEventPost`, `MultitouchSupport` multi-finger gestures, clipboard via `pbpaste`/`pbcopy`, and AudioToolbox `AudioQueue` playback (zero CGO; requires Accessibility / Input Monitoring permissions; Core Audio Process Tap capture on macOS 14.2+).
 - **Linux (X11)**: Pure Go `xgb` / `XTEST` split pointer/keyboard capture and injection with `CLIPBOARD` sync.
 - **Legacy CLI (`cmd/seam-cli`)**: Retained for compatibility with Deskflow / Barrier 1.6–1.8 CLI server/client workflows (`just build-cli`).
 

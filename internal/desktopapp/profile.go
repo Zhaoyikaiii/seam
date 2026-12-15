@@ -22,24 +22,25 @@ type Config struct {
 	LayoutPresets  []matrix.LayoutPreset `json:"layoutPresets"`
 	ActiveLayoutID string                `json:"activeLayoutId"`
 	Listen         string                `json:"listen"`
-	Server         string              `json:"server"`
-	Name           string              `json:"name"`
-	TrustedClients string              `json:"trustedClients"`
-	TrustedServer  string              `json:"trustedServer"`
-	TrustedPeers   map[string]string   `json:"trustedPeers"` // lowercase sha256 -> device name
-	Clipboard      bool                `json:"clipboard"`
-	Routing        matrix.RoutingState `json:"routing"`
-	Presets        []matrix.Preset     `json:"presets"`
-	Keymap         matrix.Keymap       `json:"keymap"`
-	PanelShortcut  string              `json:"panelShortcut"`
+	Server         string                `json:"server"`
+	Name           string                `json:"name"`
+	TrustedClients string                `json:"trustedClients"`
+	TrustedServer  string                `json:"trustedServer"`
+	TrustedPeers   map[string]string     `json:"trustedPeers"` // lowercase sha256 -> device name
+	Clipboard      bool                  `json:"clipboard"`
+	Routing        matrix.RoutingState   `json:"routing"`
+	Presets        []matrix.Preset       `json:"presets"`
+	Keymap         matrix.Keymap         `json:"keymap"`
+	PanelShortcut  string                `json:"panelShortcut"`
 }
 
 func (cfg *Config) localName() string {
-	if strings.TrimSpace(cfg.Layout.Primary) != "" {
-		return strings.TrimSpace(cfg.Layout.Primary)
+	// 同步布局时 Primary 可能来自对端，音频路由必须继续使用本机名。
+	if name := strings.TrimSpace(cfg.Name); name != "" {
+		return name
 	}
-	if strings.TrimSpace(cfg.Name) != "" {
-		return strings.TrimSpace(cfg.Name)
+	if primary := strings.TrimSpace(cfg.Layout.Primary); primary != "" {
+		return primary
 	}
 	return "main"
 }
