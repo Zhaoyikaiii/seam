@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowDown, ArrowUp, Command as CommandIcon, Pencil, Pin, Play, Plus, RotateCcw, Trash2, X,
+  ArrowDown, ArrowUp, Command as CommandIcon, Pencil, Pin, Play, Plus, RotateCcw, Sparkles, Trash2, X,
 } from "lucide-react";
 import type { KeyBinding, Keymap, LayoutPreset, Preset } from "./generated";
 import { Keys } from "./CommandPalette";
@@ -23,12 +23,14 @@ type DeviceRef = { name: string; local: boolean };
 
 type Props = {
   keymap: Keymap;
+  panelShortcut: string;
   presets: Preset[];
   layoutPresets: LayoutPreset[];
   devices: DeviceRef[];
   localName: string;
   mac: boolean;
   onSaveKeymap: (next: Keymap) => void;
+  onSavePanelShortcut: (chord: string) => void;
   onResetKeymap: () => void;
   onRunBinding: (id: string) => void;
 };
@@ -115,29 +117,36 @@ function keyEventToChord(event: KeyboardEvent): string {
   return parts.join("+");
 }
 
-export function KeymapEditor({ keymap, presets, layoutPresets, devices, localName, mac, onSaveKeymap, onResetKeymap, onRunBinding }: Props) {
+export function KeymapEditor({ keymap, panelShortcut, presets, layoutPresets, devices, localName, mac, onSaveKeymap, onSavePanelShortcut, onResetKeymap, onRunBinding }: Props) {
   const { t } = useI18n();
   const [recordingLeader, setRecordingLeader] = useState(false);
+  const [recordingSummon, setRecordingSummon] = useState(false);
   const [editing, setEditing] = useState<KeyBinding | null>(null);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    if (!recordingLeader) return;
+    if (!recordingLeader && !recordingSummon) return;
     function onKeyDown(event: KeyboardEvent) {
       event.preventDefault();
       event.stopPropagation();
       if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
         setRecordingLeader(false);
+        setRecordingSummon(false);
         return;
       }
       const chord = keyEventToChord(event);
       if (!chord) return;
-      onSaveKeymap({ ...keymap, leader: chord });
-      setRecordingLeader(false);
+      if (recordingSummon) {
+        onSavePanelShortcut(chord);
+        setRecordingSummon(false);
+      } else {
+        onSaveKeymap({ ...keymap, leader: chord });
+        setRecordingLeader(false);
+      }
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recordingLeader, keymap, onSaveKeymap]);
+  }, [recordingLeader, recordingSummon, keymap, onSaveKeymap, onSavePanelShortcut]);
 
   function moveBinding(index: number, delta: number) {
     const target = index + delta;
@@ -184,41 +193,62 @@ export function KeymapEditor({ keymap, presets, layoutPresets, devices, localNam
 
   return (
     <div className="keymap-view">
-      {/* Leader Key Configuration Bar */}
-      <section className="panel leader-bar">
-        <div className="leader-info">
-          <span className="channel-icon"><CommandIcon size={14} /></span>
-          <div>
-            <div className="leader-title-row">
-              <h2>{t("keymap.leaderTitle")}</h2>
-              {keymap.leader ? <Keys items={formatChordTokens(keymap.leader, mac)} /> : <span className="muted-inline">{t("common.none")}</span>}
+      {/* Global Summon Shortcut + Leader Key Row */}
+      <div className="keymap-top-grid">
+        <section className="panel key-setting-card">
+          <div className="leader-info">
+            <span className="channel-icon"><Sparkles size={14} /></span>
+            <div>
+              <div className="leader-title-row">
+                <h2>{t("keymap.summonTitle")}</h2>
+                {panelShortcut ? <Keys items={formatChordTokens(panelShortcut, mac)} /> : <span className="muted-inline">{t("common.none")}</span>}
+              </div>
+              <p>{t("keymap.summonDesc")}</p>
             </div>
-            <p>{t("keymap.leaderDesc")}</p>
           </div>
-        </div>
-        <div className="leader-controls">
-          <button
-            type="button"
-            className={`button compact ${recordingLeader ? "stop-action" : "secondary"}`}
-            onClick={() => setRecordingLeader((v) => !v)}
-          >
-            {recordingLeader ? t("keymap.recordingLeader") : t("keymap.recordLeader")}
-          </button>
-          <select
-            className="compact-select"
-            aria-label="Leader timeout"
-            value={keymap.timeoutMs || 1500}
-            onChange={(e) => onSaveKeymap({ ...keymap, timeoutMs: Number(e.target.value) })}
-          >
-            <option value={800}>800ms</option>
-            <option value={1500}>1.5s</option>
-            <option value={2500}>2.5s</option>
-          </select>
-          <button type="button" className="button primary compact" onClick={startCreate}>
-            <Plus size={13} /> {t("keymap.addBinding")}
-          </button>
-        </div>
-      </section>
+          <div className="leader-controls">
+            <button
+              type="button"
+              className={`button compact ${recordingSummon ? "stop-action" : "secondary"}`}
+              onClick={() => { setRecordingLeader(false); setRecordingSummon((v) => !v); }}
+            >
+              {recordingSummon ? t("keymap.recordingLeader") : t("keymap.recordSummon")}
+            </button>
+          </div>
+        </section>
+
+        <section className="panel key-setting-card">
+          <div className="leader-info">
+            <span className="channel-icon"><CommandIcon size={14} /></span>
+            <div>
+              <div className="leader-title-row">
+                <h2>{t("keymap.leaderTitle")}</h2>
+                {keymap.leader ? <Keys items={formatChordTokens(keymap.leader, mac)} /> : <span className="muted-inline">{t("common.none")}</span>}
+              </div>
+              <p>{t("keymap.leaderDesc")}</p>
+            </div>
+          </div>
+          <div className="leader-controls">
+            <button
+              type="button"
+              className={`button compact ${recordingLeader ? "stop-action" : "secondary"}`}
+              onClick={() => { setRecordingSummon(false); setRecordingLeader((v) => !v); }}
+            >
+              {recordingLeader ? t("keymap.recordingLeader") : t("keymap.recordLeader")}
+            </button>
+            <select
+              className="compact-select"
+              aria-label="Leader timeout"
+              value={keymap.timeoutMs || 1500}
+              onChange={(e) => onSaveKeymap({ ...keymap, timeoutMs: Number(e.target.value) })}
+            >
+              <option value={800}>800ms</option>
+              <option value={1500}>1.5s</option>
+              <option value={2500}>2.5s</option>
+            </select>
+          </div>
+        </section>
+      </div>
 
       {/* Ordered Bindings List */}
       <section className="panel bindings-panel" aria-label={t("keymap.listTitle")}>
@@ -230,6 +260,9 @@ export function KeymapEditor({ keymap, presets, layoutPresets, devices, localNam
           <div className="panel-actions">
             <button type="button" className="button ghost compact" onClick={onResetKeymap}>
               <RotateCcw size={12} /> {t("keymap.resetDefault")}
+            </button>
+            <button type="button" className="button primary compact" onClick={startCreate}>
+              <Plus size={13} /> {t("keymap.addBinding")}
             </button>
           </div>
         </div>

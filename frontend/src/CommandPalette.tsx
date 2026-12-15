@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CornerDownLeft, Search, X, type LucideIcon } from "lucide-react";
 import { useI18n } from "./i18n";
-import { summonShortcutKeys } from "./keys";
+import { formatChordTokens, summonShortcutKeys } from "./keys";
 
 export type Command = {
   id: string;
@@ -36,13 +36,13 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function CommandPalette({ commands, status, shortcut, mac, onDismiss, onToggleLang }: {
+export function CommandPalette({ commands, status, shortcut, panelShortcut, mac, onDismiss }: {
   commands: Command[];
   status: React.ReactNode;
   shortcut: boolean;
+  panelShortcut: string;
   mac: boolean;
   onDismiss: () => void;
-  onToggleLang: () => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -109,14 +109,6 @@ export function CommandPalette({ commands, status, shortcut, mac, onDismiss, onT
               <X size={14} />
             </button>
           )}
-          <button
-            type="button"
-            className="lang-chip"
-            title={t("footer.langTitle")}
-            onClick={onToggleLang}
-          >
-            {t("footer.langLabel")}
-          </button>
           {status}
           <button
             type="button"
@@ -181,7 +173,9 @@ export function CommandPalette({ commands, status, shortcut, mac, onDismiss, onT
           {shortcut && (
             <>
               <span className="footer-sep" />
-              <span className="summon-shortcut"><Keys items={summonShortcutKeys(mac)} /> {t("palette.summon")}</span>
+              <span className="summon-shortcut">
+                <Keys items={panelShortcut ? formatChordTokens(panelShortcut, mac) : summonShortcutKeys(mac)} /> {t("palette.summon")}
+              </span>
             </>
           )}
         </div>

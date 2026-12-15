@@ -1140,6 +1140,31 @@ h2 {
   gap: 10px;
 }
 
+.keymap-top-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.key-setting-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  min-width: 0;
+}
+.key-setting-card .leader-info > div {
+  min-width: 0;
+}
+.key-setting-card .leader-title-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.key-setting-card .leader-info p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .leader-bar {
   display: flex;
   align-items: center;

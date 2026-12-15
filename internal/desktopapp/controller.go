@@ -243,6 +243,7 @@ func (c *Controller) startBackground() {
 		Routing:        cfg.Routing,
 		Presets:        cfg.Presets,
 		Keymap:         cfg.Keymap,
+		PanelShortcut:  cfg.PanelShortcut,
 		Device:         device,
 		Clipboard:      cfg.Clipboard,
 		Logger:         logger,
@@ -448,6 +449,32 @@ func SetPanelShortcut(c *Controller, open func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.openPanel = open
+}
+
+func (c *Controller) PanelShortcut() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.config.PanelShortcut == "" {
+		return matrix.DefaultPanelShortcut()
+	}
+	return c.config.PanelShortcut
+}
+
+func (c *Controller) UpdatePanelShortcut(chord string) (string, error) {
+	norm := matrix.NormalizeChord(chord)
+	if norm == "" {
+		return "", errors.New("无效的快捷键格式")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.config.PanelShortcut = norm
+	if err := saveConfig(c.dir, c.config); err != nil {
+		return norm, err
+	}
+	if c.node != nil {
+		c.node.SetPanelShortcut(norm)
+	}
+	return norm, nil
 }
 
 // RefreshDiscovery sends an immediate LAN discovery probe.

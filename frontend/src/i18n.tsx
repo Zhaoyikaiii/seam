@@ -139,10 +139,13 @@ const dict = {
     "matrix.summaryAudOff": "声音各自播放",
 
     // Keymap Editor
+    "keymap.summonTitle": "全局唤起快捷键",
+    "keymap.summonDesc": "在任意窗口按下即可唤起或隐藏本面板",
+    "keymap.recordSummon": "录制唤起键",
     "keymap.leaderTitle": "Leader 前导键",
-    "keymap.leaderDesc": "按下 Leader 键后，继续按任意键序（如 m r / a l）即可全局触发指令",
-    "keymap.recordLeader": "录制 Leader 键",
-    "keymap.recordingLeader": "请按下组合键… (Esc取消)",
+    "keymap.leaderDesc": "按下后接任意键序（如 m r / a l）全局触发",
+    "keymap.recordLeader": "录制",
+    "keymap.recordingLeader": "请按键… (Esc取消)",
     "keymap.addBinding": "新增指令",
     "keymap.listTitle": "自定义快捷指令与顺序",
     "keymap.count": "{n} 条",
@@ -312,6 +315,7 @@ const dict = {
     "toast.noSlot": "没有可用的屏幕位置。",
     "toast.enterName": "请输入名称",
     "toast.langSwitched": "已切换为中文",
+    "toast.summonUpdated": "全局唤起快捷键已更新为 {keys}",
   },
   en: {
     // Common
@@ -447,10 +451,13 @@ const dict = {
     "matrix.summaryAudOff": "Audio separate",
 
     // Keymap Editor
+    "keymap.summonTitle": "Global Summon Key",
+    "keymap.summonDesc": "Toggle this panel from any application",
+    "keymap.recordSummon": "Record",
     "keymap.leaderTitle": "Leader Key",
-    "keymap.leaderDesc": "Press Leader followed by any key sequence (e.g. m r, a l) globally",
-    "keymap.recordLeader": "Record Leader",
-    "keymap.recordingLeader": "Press chord… (Esc cancels)",
+    "keymap.leaderDesc": "Press followed by any sequence (e.g. m r, a l)",
+    "keymap.recordLeader": "Record",
+    "keymap.recordingLeader": "Press chord… (Esc)",
     "keymap.addBinding": "New Command",
     "keymap.listTitle": "Custom Commands & Order",
     "keymap.count": "{n}",
@@ -620,6 +627,7 @@ const dict = {
     "toast.noSlot": "No available grid position.",
     "toast.enterName": "Please enter a name",
     "toast.langSwitched": "Switched to English",
+    "toast.summonUpdated": "Global summon shortcut updated to {keys}",
   },
 } as const;
 

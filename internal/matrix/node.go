@@ -92,6 +92,7 @@ type Node struct {
 	layoutPresets  []LayoutPreset
 	activeLayoutID string
 	keymap         Keymap
+	panelShortcut  string
 	leaderActive  bool
 	leaderTokens  []string
 	leaderUntil   time.Time
@@ -120,6 +121,7 @@ type Options struct {
 	Routing        RoutingState
 	Presets        []Preset
 	Keymap         Keymap
+	PanelShortcut  string
 	Device      desktop.Desktop
 	AudioEngine audio.Engine
 	Clipboard   bool
@@ -169,6 +171,10 @@ func NewNode(opts Options) *Node {
 	} else {
 		km.Clean()
 	}
+	panelSC := NormalizeChord(opts.PanelShortcut)
+	if panelSC == "" {
+		panelSC = DefaultPanelShortcut()
+	}
 	return &Node{
 		localName:      opts.LocalName,
 		layout:         CloneLayout(opts.Layout),
@@ -185,6 +191,7 @@ func NewNode(opts Options) *Node {
 		layoutPresets:  layoutPresets,
 		activeLayoutID: opts.ActiveLayoutID,
 		keymap:         km,
+		panelShortcut:  panelSC,
 		peers:        make(map[string]*remotePeer),
 		pointerFocus: opts.LocalName,
 		restorePos:   opts.Device.Bounds().Center(),
@@ -245,6 +252,14 @@ func (n *Node) SetKeymap(km Keymap) {
 	n.leaderTokens = nil
 	n.mu.Unlock()
 	n.device.Wake()
+}
+
+func (n *Node) SetPanelShortcut(chord string) {
+	n.mu.Lock()
+	if norm := NormalizeChord(chord); norm != "" {
+		n.panelShortcut = norm
+	}
+	n.mu.Unlock()
 }
 
 func (n *Node) SetLayoutPresets(presets []LayoutPreset) {
@@ -1159,25 +1174,23 @@ func (n *Node) handleInput(e protocol.Event) desktop.Decision {
 
 	// Handle Leader Key sequences & arbitrary direct hotkeys regardless of local/captured focus.
 	if e.Kind == protocol.KeyDown {
-		// Always preserve safety escape (Ctrl+Alt+F12 / Cmd+Option+F12) & panel launcher (Ctrl+Alt+Space / Cmd+Option+Space).
+		// Always preserve safety escape (Ctrl+Alt+F12 / Cmd+Option+F12) & configured panel launcher.
 		hasSystemMods := e.Mods&(protocol.Control|protocol.Alt) == protocol.Control|protocol.Alt ||
 			e.Mods&(protocol.Super|protocol.Alt) == protocol.Super|protocol.Alt
-		if hasSystemMods {
-			if e.Key == protocol.KeyF12 {
-				n.leaderActive = false
-				n.leaderTokens = nil
-				d := n.reclaimAllLocked()
-				d.Consume = true
-				return d
-			}
-			if e.Key == ' ' && n.observer.OnPanel != nil {
-				n.leaderActive = false
-				n.leaderTokens = nil
-				d := n.reclaimAllLocked()
-				d.Consume = true
-				n.observer.OnPanel()
-				return d
-			}
+		if hasSystemMods && e.Key == protocol.KeyF12 {
+			n.leaderActive = false
+			n.leaderTokens = nil
+			d := n.reclaimAllLocked()
+			d.Consume = true
+			return d
+		}
+		if n.observer.OnPanel != nil && n.panelShortcut != "" && MatchChord(n.panelShortcut, e) {
+			n.leaderActive = false
+			n.leaderTokens = nil
+			d := n.reclaimAllLocked()
+			d.Consume = true
+			n.observer.OnPanel()
+			return d
 		}
 
 		// Active Leader Mode: match follow-up sequence tokens.

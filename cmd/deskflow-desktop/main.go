@@ -46,9 +46,7 @@ func run(profile string) error {
 		controller.Stop()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
-		if panel.shortcut {
-			mygo.GlobalShortcut.Unregister(panelShortcut)
-		}
+		panel.unregisterShortcut()
 		if panel.tray != nil {
 			panel.tray.Destroy()
 		}

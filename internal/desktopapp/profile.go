@@ -31,6 +31,7 @@ type Config struct {
 	Routing        matrix.RoutingState `json:"routing"`
 	Presets        []matrix.Preset     `json:"presets"`
 	Keymap         matrix.Keymap       `json:"keymap"`
+	PanelShortcut  string              `json:"panelShortcut"`
 }
 
 func (cfg *Config) localName() string {
@@ -174,6 +175,10 @@ func (cfg *Config) clean() error {
 		cfg.LayoutPresets = matrix.DefaultLayoutPresets(local, remote)
 		cfg.ActiveLayoutID = cfg.LayoutPresets[0].ID
 	}
+	cfg.PanelShortcut = matrix.NormalizeChord(cfg.PanelShortcut)
+	if cfg.PanelShortcut == "" {
+		cfg.PanelShortcut = matrix.DefaultPanelShortcut()
+	}
 	return nil
 }
 
@@ -210,6 +215,7 @@ func loadConfig(dir string) (Config, error) {
 			Routing:        matrix.DefaultRouting(name, "macbook"),
 			Presets:        matrix.DefaultPresets(name, "macbook"),
 			Keymap:         matrix.DefaultKeymap(name, "macbook"),
+			PanelShortcut:  matrix.DefaultPanelShortcut(),
 		}
 		return cfg, nil
 	}

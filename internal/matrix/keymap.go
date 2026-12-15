@@ -90,6 +90,15 @@ func (k *Keymap) Clean() {
 	}
 }
 
+// DefaultPanelShortcut returns an OS-native default global panel summon chord:
+// Cmd+Option+Space on macOS (Super+Alt+Space) and Ctrl+Alt+Space on Windows/Linux.
+func DefaultPanelShortcut() string {
+	if runtime.GOOS == "darwin" {
+		return "Super+Alt+Space"
+	}
+	return "Ctrl+Alt+Space"
+}
+
 // DefaultLeader returns an OS-native default Leader chord:
 // Cmd+Option+L on macOS (Super+Alt+L) and Ctrl+Alt+L on Windows/Linux.
 func DefaultLeader() string {

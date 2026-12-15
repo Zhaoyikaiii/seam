@@ -40,6 +40,7 @@ export interface Config {
   routing: RoutingState;
   presets: Preset[];
   keymap: Keymap;
+  panelShortcut: string;
 }
 
 export interface DesktopappRecord {
@@ -204,6 +205,7 @@ export const Controller = {
   disconnectPeer: bind<[string], void>("Controller.DisconnectPeer", (name: string) => [name]),
   /** ForgetTrusted removes a previously paired device from the trusted list. */
   forgetTrusted: bind<[string], void>("Controller.ForgetTrusted", (fingerprint: string) => [fingerprint]),
+  panelShortcut: bind<[], string>("Controller.PanelShortcut", () => []),
   /** RefreshDiscovery sends an immediate LAN discovery probe. */
   refreshDiscovery: bind<[], void>("Controller.RefreshDiscovery", () => []),
   /** RejectPair declines an incoming pairing request. */
@@ -224,6 +226,7 @@ export const Controller = {
   status: bind<[], Status>("Controller.Status", () => []),
   /** Stop disconnects all peers and stops background services (called on app quit or tray Stop). */
   stop: bind<[], void>("Controller.Stop", () => []),
+  updatePanelShortcut: bind<[string], string>("Controller.UpdatePanelShortcut", (chord: string) => [chord]),
   workspace: bind<[], Workspace>("Controller.Workspace", () => []),
 } as const;
 
@@ -231,8 +234,12 @@ export const Controller = {
 export const Panel = {
   dismiss: bind<[], void>("Panel.Dismiss", () => []),
   quit: bind<[], void>("Panel.Quit", () => []),
-  /** SetExpanded is retained for binding compatibility; the Raycast panel uses one unified window size. */
+  /** SetExpanded is retained for binding compatibility; the panel uses one unified window size. */
   setExpanded: bind<[boolean], void>("Panel.SetExpanded", (expanded: boolean) => [expanded]),
+  /** SetShortcut dynamically re-registers the global summon shortcut and persists it. */
+  setShortcut: bind<[string], string>("Panel.SetShortcut", (chord: string) => [chord]),
+  /** Shortcut returns the currently configured global summon shortcut chord. */
+  shortcut: bind<[], string>("Panel.Shortcut", () => []),
   shortcutAvailable: bind<[], boolean>("Panel.ShortcutAvailable", () => []),
 } as const;
 

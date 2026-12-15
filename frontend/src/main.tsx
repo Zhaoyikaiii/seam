@@ -57,6 +57,7 @@ function App() {
   const [opened, setOpened] = useState(0);
   const [visible, setVisible] = useState(true);
   const [shortcut, setShortcut] = useState(false);
+  const [panelShortcut, setPanelShortcut] = useState("");
   const [selected, select] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [loadError, setLoadError] = useState("");
@@ -79,11 +80,13 @@ function App() {
     });
     const offHidden = events.panelHidden.on(() => setVisible(false));
     Panel.shortcutAvailable().then((enabled) => { if (open) setShortcut(enabled); }).catch(() => {});
+    Panel.shortcut().then((sc) => { if (open && sc) setPanelShortcut(sc); }).catch(() => {});
     Controller.workspace().then((data) => {
       if (!open) return;
       setWorkspace(data);
       setDraft(data.config);
       setStatus(data.status);
+      if (data.config.panelShortcut) setPanelShortcut(data.config.panelShortcut);
       select(data.config.layout.primary);
     }).catch((error) => { if (open) setLoadError(errorText(error)); });
     return () => { open = false; offOpened(); offHidden(); };
@@ -134,8 +137,8 @@ function App() {
   const layoutPresets = draft.layoutPresets ?? [];
   const activeLayoutId = status.activeLayoutId || draft.activeLayoutId || "";
   const keymap: Keymap = draft.keymap ?? { leader: mac ? "Super+Alt+L" : "Ctrl+Alt+L", timeoutMs: 1500, bindings: [] };
-  const dirty = JSON.stringify({ ...draft, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, trustedPeers: null }) !==
-    JSON.stringify({ ...workspace.config, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, trustedPeers: null });
+  const dirty = JSON.stringify({ ...draft, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, panelShortcut: null, trustedPeers: null }) !==
+    JSON.stringify({ ...workspace.config, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, panelShortcut: null, trustedPeers: null });
 
   const focused = Object.hasOwn(layout.screens, selected) ? selected : layout.primary;
   const connections = Object.keys(status.peers ?? {}).length;
@@ -405,6 +408,19 @@ function App() {
       const saved = await Controller.saveKeymap(next);
       setDraft((cur) => cur && { ...cur, keymap: saved });
       setWorkspace((cur) => cur && { ...cur, config: { ...cur.config, keymap: saved } });
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function savePanelShortcut(chord: string) {
+    try {
+      const saved = await Panel.setShortcut(chord);
+      setPanelShortcut(saved);
+      setShortcut(true);
+      setDraft((cur) => cur && { ...cur, panelShortcut: saved });
+      setWorkspace((cur) => cur && { ...cur, config: { ...cur.config, panelShortcut: saved } });
+      notify(t("toast.summonUpdated", { keys: formatChordText(saved, mac) }));
     } catch (error) {
       notify(errorText(error), true);
     }
@@ -830,9 +846,9 @@ function App() {
           commands={commands}
           status={summary}
           shortcut={shortcut}
+          panelShortcut={panelShortcut || draft.panelShortcut}
           mac={mac}
           onDismiss={() => void Panel.dismiss()}
-          onToggleLang={handleToggleLang}
         />
       ) : (
         <>
@@ -928,12 +944,14 @@ function App() {
               {tab === "keymap" && (
                 <KeymapEditor
                   keymap={keymap}
+                  panelShortcut={panelShortcut || draft.panelShortcut}
                   presets={presets}
                   layoutPresets={layoutPresets}
                   devices={devices}
                   localName={localName}
                   mac={mac}
                   onSaveKeymap={(next) => void saveKeymap(next)}
+                  onSavePanelShortcut={(chord) => void savePanelShortcut(chord)}
                   onResetKeymap={() => void resetKeymap()}
                   onRunBinding={(id) => void runBinding(id)}
                 />

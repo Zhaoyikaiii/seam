@@ -6,8 +6,8 @@ A cross-platform peripheral routing and sharing tool built with Go, React, and M
 
 ### Unified Keyboard-First Panel
 - Single fixed-size (`780 × 520`) frameless dark window across all views (Command Palette, Routing & Profiles, Keymap, Screen Layout, Nearby Devices, and Activity Log) with no window resizing jumps.
-- Global toggle via **`Ctrl + Alt + Space`** (Windows / Linux) or **`⌘ + ⌥ + Space`** (macOS), with instant keyboard navigation across views via **`Tab` / `Shift + Tab`** and **`Ctrl + 1`–`5`** / **`⌘ + 1`–`5`**.
-- Built-in **English / Chinese (`EN / 中`)** switching from the header/footer toggle or directly inside the command palette.
+- Global toggle via **`Ctrl + Alt + Space`** (Windows / Linux) or **`⌘ + ⌥ + Space`** (macOS) — customizable in **Keymap**, with instant keyboard navigation across views via **`Tab` / `Shift + Tab`** and **`Ctrl + 1`–`5`** / **`⌘ + 1`–`5`**.
+- Built-in **English / Chinese (`EN / 中`)** switching located in the settings footer or searchable directly inside the command palette.
 
 ### Zero-Config LAN Discovery & 1-Click Pairing
 - Automatically starts an mTLS listener (default port `24800`, with automatic fallback if occupied) and UDP LAN discovery (multicast + subnet broadcast) on launch—no manual Host/Client roles, IP entry, or 64-character fingerprint copying required.
@@ -38,7 +38,7 @@ All shortcut hints in the UI automatically adapt to your operating system (`Ctrl
 
 | Windows / Linux | macOS | Action |
 | --- | --- | --- |
-| `Ctrl + Alt + Space` | `⌘ + ⌥ + Space` | Toggle the command palette globally |
+| `Ctrl + Alt + Space` *(customizable)* | `⌘ + ⌥ + Space` *(customizable)* | Toggle the command palette globally |
 | `Ctrl + Alt + L` *(customizable)* | `⌘ + ⌥ + L` *(customizable)* | Trigger **Leader** mode, followed by any configured key sequence |
 | `Ctrl + Alt + F12` | `⌘ + ⌥ + F12` | Emergency reclaim of pointer and keyboard to local machine |
 | `↑` / `↓` & `Enter` | `↑` / `↓` & `Enter` | Navigate, preview, and execute commands |
