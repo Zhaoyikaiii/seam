@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+package matrix
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+
+	"deskflow-go/internal/audio"
+	"deskflow-go/internal/protocol"
+	"deskflow-go/internal/share"
+)
+
+const (
+	ProtocolVersion = 1
+
+	codeHello      = "MHEL"
+	codePairWait   = "MREQ"
+	codePairAccept = "MACC"
+	codePairReject = "MREJ"
+	codeRoute      = "MRTE"
+	codeFocus      = "MFOC"
+	codeLayout     = "MLAY"
+	codePointer   = "MPTR"
+	codeKeyboard  = "MKEY"
+	codeAudio     = "MAUD"
+	codeClipboard = "MCLP"
+	codePing      = "MPNG"
+)
+
+var errBadFrame = errors.New("invalid matrix frame")
+
+type helloPayload struct {
+	Version      int           `json:"version"`
+	Name         string        `json:"name"`
+	OS           string        `json:"os"`
+	Bounds       protocol.Rect `json:"bounds"`
+	AudioCapture bool          `json:"audioCapture"`
+	AudioRender  bool          `json:"audioRender"`
+}
+
+func encodeHello(h helloPayload) ([]byte, error) {
+	return json.Marshal(h)
+}
+
+func decodeHello(raw []byte) (helloPayload, error) {
+	var h helloPayload
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return helloPayload{}, fmt.Errorf("%w: %w", errBadFrame, err)
+	}
+	if h.Version != ProtocolVersion || h.Name == "" {
+		return helloPayload{}, fmt.Errorf("%w: unsupported hello", errBadFrame)
+	}
+	return h, nil
+}
+
+type layoutPayload struct {
+	ActiveID string       `json:"activeId"`
+	Layout   share.Layout `json:"layout"`
+}
+
+func encodeLayout(lp layoutPayload) ([]byte, error) {
+	return json.Marshal(lp)
+}
+
+func decodeLayout(raw []byte) (layoutPayload, error) {
+	var lp layoutPayload
+	if err := json.Unmarshal(raw, &lp); err != nil {
+		return layoutPayload{}, fmt.Errorf("%w: %w", errBadFrame, err)
+	}
+	if err := lp.Layout.Validate(); err != nil {
+		return layoutPayload{}, fmt.Errorf("%w: %w", errBadFrame, err)
+	}
+	return lp, nil
+}
+
+func encodeRoute(r RoutingState) ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func decodeRoute(raw []byte) (RoutingState, error) {
+	var r RoutingState
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return RoutingState{}, fmt.Errorf("%w: %w", errBadFrame, err)
+	}
+	return r, nil
+}
+
+func encodeEventBody(e protocol.Event) []byte {
+	// Wrap the standard Deskflow event frame inside MPTR/MKEY so we reuse battle-tested encoding.
+	return protocol.AppendEvent(nil, e, protocol.MaxMinor)
+}
+
+func decodeEventBody(body []byte) (protocol.Event, error) {
+	if len(body) < 8 {
+		return protocol.Event{}, errBadFrame
+	}
+	size := protocol.BE.Uint32(body[:4])
+	if int(size) != len(body)-4 || size < 4 {
+		return protocol.Event{}, errBadFrame
+	}
+	code, inner := protocol.Parts(body[4:])
+	e, ok, err := protocol.ParseEvent(code, inner, protocol.MaxMinor)
+	if err != nil || !ok {
+		return protocol.Event{}, fmt.Errorf("%w: %w", errBadFrame, err)
+	}
+	return e, nil
+}
+
+type wireMsg struct {
+	code string
+	body []byte
+}
+
+// peerQueue prioritizes control & input frames over audio frames, dropping oldest audio if congested.
+type peerQueue struct {
+	mu     sync.Mutex
+	closed bool
+	ctrl   []wireMsg
+	input  []wireMsg
+	audio  []wireMsg
+	ready  chan struct{}
+}
+
+func newPeerQueue() *peerQueue {
+	return &peerQueue{ready: make(chan struct{}, 1)}
+}
+
+func (q *peerQueue) signal() {
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (q *peerQueue) pushCtrl(code string, body []byte) bool {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return false
+	}
+	q.ctrl = append(q.ctrl, wireMsg{code: code, body: body})
+	q.mu.Unlock()
+	q.signal()
+	return true
+}
+
+func (q *peerQueue) pushInput(code string, body []byte) bool {
+	q.mu.Lock()
+	if q.closed || len(q.input) >= 512 {
+		q.mu.Unlock()
+		return false
+	}
+	q.input = append(q.input, wireMsg{code: code, body: body})
+	q.mu.Unlock()
+	q.signal()
+	return true
+}
+
+func (q *peerQueue) pushAudio(pkt audio.Packet) {
+	body := audio.EncodePacket(nil, pkt)
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	const maxAudioQueued = 8
+	if len(q.audio) >= maxAudioQueued {
+		copy(q.audio, q.audio[1:])
+		q.audio[len(q.audio)-1] = wireMsg{code: codeAudio, body: body}
+	} else {
+		q.audio = append(q.audio, wireMsg{code: codeAudio, body: body})
+	}
+	q.mu.Unlock()
+	q.signal()
+}
+
+func (q *peerQueue) popBatch(maxItems int) ([]wireMsg, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return nil, false
+	}
+	out := make([]wireMsg, 0, maxItems)
+	take := func(src *[]wireMsg) {
+		for len(*src) > 0 && len(out) < maxItems {
+			out = append(out, (*src)[0])
+			*src = (*src)[1:]
+		}
+	}
+	take(&q.ctrl)
+	take(&q.input)
+	take(&q.audio)
+	return out, true
+}
+
+func (q *peerQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	q.signal()
+}

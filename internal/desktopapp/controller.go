@@ -11,15 +11,17 @@ import (
 	"maps"
 	"net"
 	"os"
+	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"deskflow-go/internal/audio"
 	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/protocol"
+	"deskflow-go/internal/discovery"
+	"deskflow-go/internal/matrix"
 	"deskflow-go/internal/share"
 	"deskflow-go/internal/transport"
 
@@ -27,9 +29,41 @@ import (
 )
 
 type DeviceStatus struct {
-	Width    int    `json:"width"`
-	Height   int    `json:"height"`
-	Protocol uint16 `json:"protocol"`
+	OS           string `json:"os"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	AudioCapture bool   `json:"audioCapture"`
+	AudioRender  bool   `json:"audioRender"`
+	Protocol     uint16 `json:"protocol"`
+}
+
+type DiscoveredDevice struct {
+	Name        string `json:"name"`
+	OS          string `json:"os"`
+	Address     string `json:"address"`
+	Fingerprint string `json:"fingerprint"`
+	Code        string `json:"code"`
+	Trusted     bool   `json:"trusted"`
+	Connected   bool   `json:"connected"`
+	Connecting  bool   `json:"connecting"`
+}
+
+type PendingPair struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	OS          string `json:"os"`
+	Address     string `json:"address"`
+	Fingerprint string `json:"fingerprint"`
+	Code        string `json:"code"`
+}
+
+type OutgoingPair struct {
+	Name        string `json:"name"`
+	OS          string `json:"os"`
+	Address     string `json:"address"`
+	Fingerprint string `json:"fingerprint"`
+	Code        string `json:"code"`
+	Waiting     bool   `json:"waiting"`
 }
 
 type Record struct {
@@ -39,14 +73,26 @@ type Record struct {
 }
 
 type Status struct {
-	Phase    string                  `json:"phase"`
-	Focus    string                  `json:"focus"`
-	Error    string                  `json:"error"`
-	Address  string                  `json:"address"`
-	Protocol uint16                  `json:"protocol"`
-	Local    DeviceStatus            `json:"local"`
-	Peers    map[string]DeviceStatus `json:"peers"`
-	Records  []Record                `json:"records"`
+	Phase         string                  `json:"phase"`
+	Focus         string                  `json:"focus"`
+	KeyboardFocus string                  `json:"keyboardFocus"`
+	Error         string                  `json:"error"`
+	Address       string                  `json:"address"`
+	ListenPort    int                     `json:"listenPort"`
+	Protocol      uint16                  `json:"protocol"`
+	LocalName     string                  `json:"localName"`
+	LocalOS       string                  `json:"localOs"`
+	Local         DeviceStatus            `json:"local"`
+	Peers         map[string]DeviceStatus `json:"peers"`
+	Discovered    []DiscoveredDevice      `json:"discovered"`
+	Pending       []PendingPair           `json:"pending"`
+	Outgoing      *OutgoingPair           `json:"outgoing"`
+	Routing        matrix.RoutingState     `json:"routing"`
+	Layout         share.Layout            `json:"layout"`
+	ActiveLayoutID string                  `json:"activeLayoutId"`
+	Audio          matrix.AudioMetrics     `json:"audio"`
+	Leader        matrix.LeaderState      `json:"leader"`
+	Records       []Record                `json:"records"`
 }
 
 type Workspace struct {
@@ -56,16 +102,29 @@ type Workspace struct {
 	Status      Status   `json:"status"`
 }
 
+type pendingEntry struct {
+	info     PendingPair
+	decision chan bool
+}
+
 type Controller struct {
 	mu                  sync.Mutex
 	dir, cert, key, pin string
 	ips                 []string
 	config              Config
 	status              Status
-	focus               atomic.Value
+	node                *matrix.Node
+	disc                *discovery.Service
+	discovered          []discovery.Peer
+	pending             map[string]*pendingEntry
+	outgoing            *OutgoingPair
+	outgoingCancel      context.CancelFunc
+	reqSeq              atomic.Uint64
 	openPanel           func()
-	cancel              context.CancelFunc
-	done                chan struct{}
+
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgDone   chan struct{}
 }
 
 func Open(dir string) (*Controller, error) {
@@ -76,22 +135,230 @@ func Open(dir string) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert, key, pin, err := identity(dir, cfg.Layout.Primary)
+	cert, key, pin, err := identity(dir, cfg.localName())
 	if err != nil {
 		return nil, err
 	}
-	return &Controller{
+	caps := audio.Probe()
+	local := cfg.localName()
+	c := &Controller{
 		dir: dir, cert: cert, key: key, pin: pin, ips: addresses(), config: cfg,
-		status: Status{Phase: "idle", Peers: make(map[string]DeviceStatus), Records: []Record{}},
-	}, nil
+		pending: make(map[string]*pendingEntry),
+		status: Status{
+			Phase:         "listening",
+			Focus:         local,
+			KeyboardFocus: local,
+			LocalName:     local,
+			LocalOS:       runtime.GOOS,
+			Local:         DeviceStatus{OS: runtime.GOOS, AudioCapture: caps.Capture, AudioRender: caps.Render},
+			Peers:         make(map[string]DeviceStatus),
+			Discovered:     []DiscoveredDevice{},
+			Pending:        []PendingPair{},
+			Routing:        cfg.Routing.Clone(),
+			Layout:         matrix.CloneLayout(cfg.Layout),
+			ActiveLayoutID: cfg.ActiveLayoutID,
+			Audio:          matrix.AudioMetrics{Note: caps.Note},
+			Records:       []Record{},
+		},
+	}
+	c.startBackground()
+	return c, nil
+}
+
+// startBackground launches the always-on mTLS listener + UDP LAN discovery service so
+// devices discover each other automatically and support 1-click Invite/Accept out of the box.
+func (c *Controller) startBackground() {
+	c.mu.Lock()
+	if c.bgCancel != nil {
+		c.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	c.bgCtx, c.bgCancel, c.bgDone = ctx, cancel, done
+
+	cfg := c.config.clone()
+	localName := cfg.localName()
+	caps := audio.Probe()
+
+	srvTLS, err := transport.PairingServerConfig(c.cert, c.key)
+	if err != nil {
+		c.status.Error = err.Error()
+		c.status.Phase = "idle"
+		c.mu.Unlock()
+		close(done)
+		return
+	}
+	rawListener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		// Fall back to any free port so multiple instances or occupied ports still work seamlessly!
+		rawListener, err = net.Listen("tcp", ":0")
+	}
+	if err != nil {
+		c.status.Error = fmt.Sprintf("无法监听端口: %v", err)
+		c.status.Phase = "idle"
+		c.mu.Unlock()
+		close(done)
+		return
+	}
+	tcpAddr := rawListener.Addr().(*net.TCPAddr)
+	listenPort := tcpAddr.Port
+	tlsListener := tls.NewListener(rawListener, srvTLS)
+
+	disc := discovery.New(localName, runtime.GOOS, c.pin, listenPort, func(peers []discovery.Peer) {
+		c.mu.Lock()
+		c.discovered = peers
+		c.mu.Unlock()
+	})
+	c.disc = disc
+	c.status.ListenPort = listenPort
+	c.status.Address = rawListener.Addr().String()
+	c.status.Phase = "listening"
+	c.status.Error = ""
+
+	device, devErr := desktop.Open(cfg.Clipboard)
+	if devErr != nil {
+		c.status.Error = devErr.Error()
+		c.record("error", devErr.Error())
+		c.mu.Unlock()
+		go func() {
+			defer close(done)
+			defer tlsListener.Close()
+			_ = disc.Run(ctx)
+		}()
+		return
+	}
+
+	bounds := device.Bounds()
+	c.status.Local = DeviceStatus{
+		OS: runtime.GOOS, Width: bounds.W, Height: bounds.H,
+		AudioCapture: caps.Capture, AudioRender: caps.Render, Protocol: matrix.ProtocolVersion,
+	}
+	logger := log.New(logSink{c}, "", 0)
+	node := matrix.NewNode(matrix.Options{
+		LocalName:      localName,
+		Layout:         cfg.Layout,
+		LayoutPresets:  cfg.LayoutPresets,
+		ActiveLayoutID: cfg.ActiveLayoutID,
+		Routing:        cfg.Routing,
+		Presets:        cfg.Presets,
+		Keymap:         cfg.Keymap,
+		Device:         device,
+		Clipboard:      cfg.Clipboard,
+		Logger:         logger,
+		Authorizer:     c.authorizeIncoming,
+		Observer: matrix.Observer{
+			OnPeer:    c.onPeer,
+			OnRouting: c.onRouting,
+			OnLayout:  c.onLayout,
+			OnPanel:   func() { c.triggerOpenPanel() },
+		},
+	})
+	c.node = node
+	c.record("info", fmt.Sprintf("局域网自动发现已就绪 · 端口 %d", listenPort))
+	c.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		defer cancel()
+		defer device.Close()
+		defer tlsListener.Close()
+
+		discDone := make(chan struct{})
+		go func() {
+			defer close(discDone)
+			_ = disc.Run(ctx)
+		}()
+
+		runErr := node.Serve(ctx, tlsListener)
+		cancel()
+		<-discDone
+
+		c.mu.Lock()
+		c.node = nil
+		c.disc = nil
+		c.status.Phase = "idle"
+		if runErr != nil && ctx.Err() == nil {
+			c.status.Error = runErr.Error()
+			c.record("error", runErr.Error())
+		}
+		c.bgCancel, c.bgDone = nil, nil
+		c.mu.Unlock()
+	}()
+}
+
+func (c *Controller) triggerOpenPanel() {
+	c.mu.Lock()
+	fn := c.openPanel
+	c.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (c *Controller) authorizeIncoming(ctx context.Context, req matrix.PairRequest, onWait func()) bool {
+	c.mu.Lock()
+	if c.config.isTrustedFingerprint(req.Fingerprint) {
+		if c.config.ensureScreenInLayout(req.Name) && c.node != nil {
+			c.node.UpdateLayout(c.config.Layout)
+			_ = saveConfig(c.dir, c.config)
+		}
+		c.mu.Unlock()
+		return true
+	}
+
+	id := fmt.Sprintf("req-%d", c.reqSeq.Add(1))
+	code := discovery.PairCode(c.pin, req.Fingerprint)
+	entry := &pendingEntry{
+		info: PendingPair{
+			ID:          id,
+			Name:        req.Name,
+			OS:          req.OS,
+			Address:     req.Address,
+			Fingerprint: req.Fingerprint,
+			Code:        code,
+		},
+		decision: make(chan bool, 1),
+	}
+	c.pending[id] = entry
+	c.record("info", fmt.Sprintf("收到来自 %s (%s) 的互联请求 · 验证码 %s", req.Name, req.OS, code))
+	c.mu.Unlock()
+
+	onWait()
+	c.triggerOpenPanel()
+
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+	}()
+
+	select {
+	case ok := <-entry.decision:
+		if ok {
+			c.mu.Lock()
+			c.config.trustPeer(req.Fingerprint, req.Name)
+			if c.config.ensureScreenInLayout(req.Name) && c.node != nil {
+				c.node.UpdateLayout(c.config.Layout)
+			}
+			_ = saveConfig(c.dir, c.config)
+			c.record("success", fmt.Sprintf("已接受 %s 并建立加密互联", req.Name))
+			c.mu.Unlock()
+		} else {
+			c.mu.Lock()
+			c.record("info", fmt.Sprintf("已拒绝 %s 的连接请求", req.Name))
+			c.mu.Unlock()
+		}
+		return ok
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (c *Controller) Workspace() Workspace {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cfg := c.config
-	cfg.Layout.Screens = maps.Clone(cfg.Layout.Screens)
-	return Workspace{cfg, c.pin, slices.Clone(c.ips), c.snapshot()}
+	return Workspace{c.config.clone(), c.pin, slices.Clone(c.ips), c.snapshot()}
 }
 
 func (c *Controller) Status() Status {
@@ -102,9 +369,74 @@ func (c *Controller) Status() Status {
 
 func (c *Controller) snapshot() Status {
 	status := c.status
-	status.Focus, _ = c.focus.Load().(string)
+	connectedNames := make(map[string]bool)
+	if c.node != nil {
+		snap := c.node.Snapshot()
+		status.Focus = snap.PointerFocus
+		status.KeyboardFocus = snap.KeyboardFocus
+		status.Routing = snap.Routing
+		status.Layout = snap.Layout
+		status.ActiveLayoutID = snap.ActiveLayoutID
+		status.Audio = snap.Audio
+		status.Leader = snap.Leader
+		peers := make(map[string]DeviceStatus, len(snap.Peers))
+		for name, p := range snap.Peers {
+			connectedNames[name] = true
+			peers[name] = DeviceStatus{
+				OS:           p.OS,
+				Width:        p.Width,
+				Height:       p.Height,
+				AudioCapture: p.AudioCapture,
+				AudioRender:  p.AudioRender,
+				Protocol:     matrix.ProtocolVersion,
+			}
+		}
+		status.Peers = peers
+		if len(peers) > 0 {
+			status.Phase = "connected"
+		} else if c.outgoing != nil {
+			status.Phase = "connecting"
+		} else {
+			status.Phase = "listening"
+		}
+	} else {
+		status.LocalName = c.config.localName()
+		status.Routing = c.config.Routing.Clone()
+		status.Layout = matrix.CloneLayout(c.config.Layout)
+		status.ActiveLayoutID = c.config.ActiveLayoutID
+		status.Peers = maps.Clone(c.status.Peers)
+	}
+
+	disc := make([]DiscoveredDevice, 0, len(c.discovered))
+	for _, p := range c.discovered {
+		connecting := c.outgoing != nil && (c.outgoing.Fingerprint == p.Fingerprint || c.outgoing.Address == p.Address)
+		disc = append(disc, DiscoveredDevice{
+			Name:        p.Name,
+			OS:          p.OS,
+			Address:     p.Address,
+			Fingerprint: p.Fingerprint,
+			Code:        discovery.PairCode(c.pin, p.Fingerprint),
+			Trusted:     c.config.isTrustedFingerprint(p.Fingerprint),
+			Connected:   connectedNames[p.Name],
+			Connecting:  connecting,
+		})
+	}
+	status.Discovered = disc
+
+	pending := make([]PendingPair, 0, len(c.pending))
+	for _, e := range c.pending {
+		pending = append(pending, e.info)
+	}
+	slices.SortFunc(pending, func(a, b PendingPair) int { return strings.Compare(a.ID, b.ID) })
+	status.Pending = pending
+
+	if c.outgoing != nil {
+		cp := *c.outgoing
+		status.Outgoing = &cp
+	} else {
+		status.Outgoing = nil
+	}
 	status.Records = slices.Clone(status.Records)
-	status.Peers = maps.Clone(status.Peers)
 	return status
 }
 
@@ -118,144 +450,436 @@ func SetPanelShortcut(c *Controller, open func()) {
 	c.openPanel = open
 }
 
+// RefreshDiscovery sends an immediate LAN discovery probe.
+func (c *Controller) RefreshDiscovery() {
+	c.mu.Lock()
+	d := c.disc
+	c.mu.Unlock()
+	if d != nil {
+		d.Probe()
+	}
+}
+
+// ConnectPeer initiates a 1-click encrypted connection to a discovered or manual LAN device.
+func (c *Controller) ConnectPeer(address, fingerprint, name string) error {
+	address = strings.TrimSpace(address)
+	fingerprint = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(fingerprint), ":", ""))
+	name = strings.TrimSpace(name)
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		return errors.New("请输入有效的设备地址，例如 192.168.1.25:24800")
+	}
+
+	c.mu.Lock()
+	node := c.node
+	bgCtx := c.bgCtx
+	if node == nil || bgCtx == nil {
+		c.mu.Unlock()
+		return errors.New("本地互联服务尚未就绪，请检查系统权限")
+	}
+	if c.outgoingCancel != nil {
+		c.outgoingCancel()
+	}
+	dialCtx, dialCancel := context.WithCancel(bgCtx)
+	c.outgoingCancel = dialCancel
+	code := ""
+	if fingerprint != "" {
+		code = discovery.PairCode(c.pin, fingerprint)
+	}
+	c.outgoing = &OutgoingPair{
+		Name:        name,
+		Address:     address,
+		Fingerprint: fingerprint,
+		Code:        code,
+		Waiting:     false,
+	}
+	c.status.Error = ""
+	c.record("info", fmt.Sprintf("正在向 %s 发起互联…", firstNonEmpty(name, address)))
+	c.mu.Unlock()
+
+	cliTLS, err := transport.PairingClientConfig(c.cert, c.key, fingerprint)
+	if err != nil {
+		c.clearOutgoing(dialCancel)
+		return err
+	}
+
+	go func() {
+		defer c.clearOutgoing(dialCancel)
+		err := node.DialPeer(dialCtx, address, cliTLS, matrix.DialCallbacks{
+			ExpectApproval: true,
+			OnWait: func(remoteName, remoteOS, remoteFP string) {
+				c.mu.Lock()
+				if c.outgoing != nil {
+					c.outgoing.Name = remoteName
+					c.outgoing.OS = remoteOS
+					c.outgoing.Fingerprint = remoteFP
+					c.outgoing.Code = discovery.PairCode(c.pin, remoteFP)
+					c.outgoing.Waiting = true
+				}
+				c.record("info", fmt.Sprintf("等待 %s 点击接受… 验证码 %s", remoteName, discovery.PairCode(c.pin, remoteFP)))
+				c.mu.Unlock()
+			},
+			OnAccepted: func(remoteName, remoteOS, remoteFP string) {
+				c.mu.Lock()
+				c.config.trustPeer(remoteFP, remoteName)
+				if c.config.ensureScreenInLayout(remoteName) && c.node != nil {
+					c.node.UpdateLayout(c.config.Layout)
+				}
+				_ = saveConfig(c.dir, c.config)
+				c.outgoing = nil
+				c.record("success", fmt.Sprintf("%s (%s) 已接受并建立互联", remoteName, remoteOS))
+				c.mu.Unlock()
+			},
+		})
+		if err != nil && dialCtx.Err() == nil && bgCtx.Err() == nil {
+			c.mu.Lock()
+			c.status.Error = err.Error()
+			c.record("error", fmt.Sprintf("连接 %s 失败: %v", firstNonEmpty(name, address), err))
+			c.mu.Unlock()
+		}
+	}()
+	return nil
+}
+
+func (c *Controller) clearOutgoing(cancel context.CancelFunc) {
+	c.mu.Lock()
+	if c.outgoing != nil {
+		c.outgoing = nil
+	}
+	c.mu.Unlock()
+	cancel()
+}
+
+// CancelConnect cancels an in-progress outgoing connection or approval wait.
+func (c *Controller) CancelConnect() {
+	c.mu.Lock()
+	cancel := c.outgoingCancel
+	c.outgoing = nil
+	c.outgoingCancel = nil
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// AcceptPair approves an incoming pairing request from another LAN device.
+func (c *Controller) AcceptPair(id string) error {
+	c.mu.Lock()
+	entry := c.pending[id]
+	c.mu.Unlock()
+	if entry == nil {
+		return errors.New("该连接请求已过期")
+	}
+	select {
+	case entry.decision <- true:
+	default:
+	}
+	return nil
+}
+
+// RejectPair declines an incoming pairing request.
+func (c *Controller) RejectPair(id string) error {
+	c.mu.Lock()
+	entry := c.pending[id]
+	c.mu.Unlock()
+	if entry == nil {
+		return nil
+	}
+	select {
+	case entry.decision <- false:
+	default:
+	}
+	return nil
+}
+
+// DisconnectPeer closes a single connected peer session without stopping LAN discovery.
+func (c *Controller) DisconnectPeer(name string) {
+	c.mu.Lock()
+	node := c.node
+	c.mu.Unlock()
+	if node != nil {
+		node.DisconnectPeer(name)
+	}
+}
+
+// DisconnectAll disconnects every active peer while keeping LAN discovery ready.
+func (c *Controller) DisconnectAll() {
+	c.CancelConnect()
+	c.mu.Lock()
+	node := c.node
+	c.mu.Unlock()
+	if node != nil {
+		node.DisconnectAll()
+	}
+}
+
+// ForgetTrusted removes a previously paired device from the trusted list.
+func (c *Controller) ForgetTrusted(fingerprint string) error {
+	fp := strings.ToLower(strings.TrimSpace(fingerprint))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.config.TrustedPeers != nil {
+		delete(c.config.TrustedPeers, fp)
+	}
+	return saveConfig(c.dir, c.config)
+}
+
 func (c *Controller) Save(cfg Config) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cancel != nil {
-		return errors.New("请先停止当前连接")
-	}
-	return c.save(cfg)
-}
-
-func (c *Controller) save(cfg Config) error {
 	if err := cfg.clean(); err != nil {
 		return err
 	}
 	if err := saveConfig(c.dir, cfg); err != nil {
 		return err
 	}
-	c.config = cfg
-	c.config.Layout.Screens = maps.Clone(cfg.Layout.Screens)
+	c.config = cfg.clone()
+	c.status.LocalName = c.config.localName()
+	c.status.Routing = c.config.Routing.Clone()
+	if c.node != nil {
+		c.node.UpdateLayoutWithID(c.config.Layout, c.config.ActiveLayoutID)
+		c.node.SetClipboard(c.config.Clipboard)
+	}
+	if c.disc != nil {
+		c.disc.SetSelf(c.config.localName(), c.status.ListenPort)
+	}
 	return nil
 }
 
-func (c *Controller) Start(cfg Config) error {
+// SaveLayoutPresets persists saved relative screen arrangements and updates the live node.
+func (c *Controller) SaveLayoutPresets(presets []matrix.LayoutPreset) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cancel != nil {
-		return errors.New("连接已在运行")
+	if len(presets) == 0 {
+		return errors.New("至少保留一个常用位置方案")
 	}
-	if err := cfg.clean(); err != nil {
+	for _, lp := range presets {
+		if err := lp.Layout.Validate(); err != nil {
+			return err
+		}
+	}
+	c.config.LayoutPresets = cloneLayoutPresets(presets)
+	if err := saveConfig(c.dir, c.config); err != nil {
 		return err
 	}
-	var connection *tls.Config
-	var err error
-	if cfg.Mode == "host" {
-		pins, parseErr := transport.ParsePins(cfg.TrustedClients)
-		if parseErr != nil || len(pins) == 0 {
-			return errors.New("请在连接设置中填入受信任客户端的 SHA-256 指纹")
-		}
-		connection, err = transport.ServerConfig(c.cert, c.key, pins, false)
-	} else {
-		if !share.ValidName(cfg.Name) {
-			return errors.New("请输入主机布局中对应的屏幕名称")
-		}
-		if _, _, err := net.SplitHostPort(cfg.Server); err != nil {
-			return errors.New("请输入主机地址和端口，例如 192.168.1.10:24800")
-		}
-		pins, parseErr := transport.ParsePins(cfg.TrustedServer)
-		if parseErr != nil || len(pins) != 1 {
-			return errors.New("请输入主机的 SHA-256 指纹")
-		}
-		connection, err = transport.ClientConfig(c.cert, c.key, pins)
+	if c.node != nil {
+		c.node.SetLayoutPresets(c.config.LayoutPresets)
 	}
-	if err != nil {
-		return err
-	}
-	device, err := desktop.Open(cfg.Clipboard)
-	if err != nil {
-		return err
-	}
-	var listener net.Listener
-	addr := cfg.Server
-	phase := "connecting"
-	if cfg.Mode == "host" {
-		raw, err := net.Listen("tcp", cfg.Listen)
-		if err != nil {
-			device.Close()
-			return fmt.Errorf("无法监听 %s: %w", cfg.Listen, err)
-		}
-		listener = tls.NewListener(raw, connection)
-		addr = raw.Addr().String()
-		phase = "listening"
-	}
-	if err := c.save(cfg); err != nil {
-		if listener != nil {
-			listener.Close()
-		}
-		device.Close()
-		return err
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	c.cancel, c.done = cancel, done
-	bounds := device.Bounds()
-	c.status.Phase, c.status.Address, c.status.Error = phase, addr, ""
-	c.status.Protocol = 0
-	c.status.Local = DeviceStatus{Width: bounds.W, Height: bounds.H}
-	clear(c.status.Peers)
-	action := "开始连接"
-	if listener != nil {
-		c.focus.Store(cfg.Layout.Primary)
-		action = "共享已启动"
-	}
-	c.record("info", action+" · "+addr)
-	logger := log.New(logSink{c}, "", 0)
-	openPanel := c.openPanel
-	go func() {
-		defer close(done)
-		defer cancel()
-		var runErr error
-		if listener != nil {
-			observer := share.ServerObserver{Peer: c.peerStatus, Focus: func(name string) { c.focus.Store(name) }, OpenPanel: openPanel}
-			runErr = share.Serve(ctx, listener, device, cfg.Layout, protocol.MagicBarrier, cfg.Clipboard, logger, observer)
-			listener.Close()
-		} else {
-			runErr = share.Connect(ctx, cfg.Server, cfg.Name, connection, device, cfg.Clipboard, true, logger, c.clientStatus)
-		}
-		device.Close()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		clear(c.status.Peers)
-		c.focus.Store("")
-		c.status.Phase, c.status.Address, c.status.Protocol = "idle", "", 0
-		if runErr != nil {
-			c.status.Error = runErr.Error()
-			c.record("error", runErr.Error())
-		} else {
-			c.status.Error = ""
-			c.record("info", "连接已停止")
-		}
-		c.cancel, c.done = nil, nil
-	}()
 	return nil
 }
 
-func (c *Controller) Stop() {
+// ApplyLayoutPreset switches relative screen positions live and syncs across connected peers.
+func (c *Controller) ApplyLayoutPreset(id string) (share.Layout, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cancel != nil {
-		c.status.Phase = "stopping"
-		c.cancel()
+	var found *matrix.LayoutPreset
+	for i := range c.config.LayoutPresets {
+		if c.config.LayoutPresets[i].ID == id {
+			lp := c.config.LayoutPresets[i].Clone()
+			found = &lp
+			break
+		}
 	}
-}
-
-// Shutdown is called after the desktop event loop exits.
-func Shutdown(c *Controller) {
-	c.Stop()
-	c.mu.Lock()
-	done := c.done
+	if found == nil {
+		cur := matrix.CloneLayout(c.config.Layout)
+		c.mu.Unlock()
+		return cur, fmt.Errorf("未找到位置方案 %q", id)
+	}
+	node := c.node
+	c.config.Layout = matrix.CloneLayout(found.Layout)
+	c.config.ActiveLayoutID = found.ID
+	c.status.Layout = matrix.CloneLayout(found.Layout)
+	c.status.ActiveLayoutID = found.ID
+	_ = saveConfig(c.dir, c.config)
+	c.record("info", "已切换屏幕位置 · "+found.Name)
 	c.mu.Unlock()
+
+	if node != nil {
+		node.UpdateLayoutWithID(found.Layout, found.ID)
+	}
+	return matrix.CloneLayout(found.Layout), nil
+}
+
+// SetRouting switches pointer, keyboard, or audio routing live (even while connected).
+func (c *Controller) SetRouting(next matrix.RoutingState) (matrix.RoutingState, error) {
+	c.mu.Lock()
+	if next.Audio.Sources == nil {
+		next.Audio.Sources = []string{}
+	}
+	node := c.node
+	if node == nil {
+		next.Revision = c.config.Routing.Revision + 1
+		c.config.Routing = next.Clone()
+		c.status.Routing = next.Clone()
+		_ = saveConfig(c.dir, c.config)
+		c.mu.Unlock()
+		return next, nil
+	}
+	c.mu.Unlock()
+
+	applied := node.SetRouting(next)
+	c.mu.Lock()
+	c.config.Routing = applied.Clone()
+	c.status.Routing = applied.Clone()
+	_ = saveConfig(c.dir, c.config)
+	c.mu.Unlock()
+	return applied, nil
+}
+
+// ApplyPreset activates a routing preset instantaneously (live or offline).
+func (c *Controller) ApplyPreset(id string) (matrix.RoutingState, error) {
+	c.mu.Lock()
+	var preset *matrix.Preset
+	for i := range c.config.Presets {
+		if c.config.Presets[i].ID == id {
+			p := c.config.Presets[i].Clone()
+			preset = &p
+			break
+		}
+	}
+	if preset == nil {
+		cur := c.config.Routing.Clone()
+		c.mu.Unlock()
+		return cur, fmt.Errorf("未找到预设 %q", id)
+	}
+	node := c.node
+	if node == nil {
+		next := matrix.RoutingState{
+			Pointer: preset.Pointer, Keyboard: preset.Keyboard, Audio: preset.Audio,
+			PresetID: preset.ID, Revision: c.config.Routing.Revision + 1,
+		}
+		c.config.Routing = next.Clone()
+		c.status.Routing = next.Clone()
+		_ = saveConfig(c.dir, c.config)
+		c.record("info", "已切换配置 · "+preset.Name)
+		c.mu.Unlock()
+		return next, nil
+	}
+	c.mu.Unlock()
+
+	applied, ok := node.ApplyPreset(id)
+	if !ok {
+		return applied, fmt.Errorf("应用配置 %q 失败", id)
+	}
+	c.mu.Lock()
+	c.config.Routing = applied.Clone()
+	c.status.Routing = applied.Clone()
+	_ = saveConfig(c.dir, c.config)
+	c.record("info", "已切换配置 · "+preset.Name)
+	c.mu.Unlock()
+	return applied, nil
+}
+
+// CycleChannel cycles pointer, keyboard, or audio target live.
+func (c *Controller) CycleChannel(channel string) (matrix.RoutingState, error) {
+	c.mu.Lock()
+	node := c.node
+	if node == nil {
+		c.mu.Unlock()
+		return c.config.Routing.Clone(), nil
+	}
+	c.mu.Unlock()
+
+	applied := node.CycleChannel(channel)
+	c.mu.Lock()
+	c.config.Routing = applied.Clone()
+	c.status.Routing = applied.Clone()
+	_ = saveConfig(c.dir, c.config)
+	c.mu.Unlock()
+	return applied, nil
+}
+
+// SavePresets persists custom presets and updates the active node immediately.
+func (c *Controller) SavePresets(presets []matrix.Preset) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(presets) == 0 {
+		return errors.New("至少保留一个配置方案")
+	}
+	c.config.Presets = clonePresets(presets)
+	if err := saveConfig(c.dir, c.config); err != nil {
+		return err
+	}
+	if c.node != nil {
+		c.node.SetPresets(c.config.Presets)
+	}
+	return nil
+}
+
+// SaveKeymap persists the Leader key and custom command bindings and applies them live.
+func (c *Controller) SaveKeymap(km matrix.Keymap) (matrix.Keymap, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clean := km.Clone()
+	clean.Clean()
+	c.config.Keymap = clean
+	if err := saveConfig(c.dir, c.config); err != nil {
+		return clean, err
+	}
+	if c.node != nil {
+		c.node.SetKeymap(clean)
+	}
+	return clean, nil
+}
+
+// ResetKeymap restores the streamlined default pointer/audio Leader bindings.
+func (c *Controller) ResetKeymap() (matrix.Keymap, error) {
+	c.mu.Lock()
+	local := c.config.localName()
+	remote := matrix.FirstRemote(c.config.Layout, local)
+	km := matrix.DefaultKeymap(local, remote)
+	c.mu.Unlock()
+	return c.SaveKeymap(km)
+}
+
+// RunBinding executes any configured command binding by ID (works live or offline).
+func (c *Controller) RunBinding(id string) (matrix.RoutingState, error) {
+	c.mu.Lock()
+	var found *matrix.KeyBinding
+	for i := range c.config.Keymap.Bindings {
+		if c.config.Keymap.Bindings[i].ID == id {
+			b := c.config.Keymap.Bindings[i]
+			found = &b
+			break
+		}
+	}
+	if found == nil {
+		cur := c.config.Routing.Clone()
+		c.mu.Unlock()
+		return cur, fmt.Errorf("未找到指令 %q", id)
+	}
+	node := c.node
+	if node != nil {
+		c.mu.Unlock()
+		applied := node.ExecuteBinding(*found)
+		c.mu.Lock()
+		c.config.Routing = applied.Clone()
+		c.status.Routing = applied.Clone()
+		_ = saveConfig(c.dir, c.config)
+		if found.Label != "" {
+			c.record("info", "执行指令 · "+found.Label)
+		}
+		c.mu.Unlock()
+		return applied, nil
+	}
+	cur := c.config.Routing.Clone()
+	c.mu.Unlock()
+	return cur, nil
+}
+
+// Stop disconnects all peers and stops background services (called on app quit or tray Stop).
+func (c *Controller) Stop() {
+	c.DisconnectAll()
+}
+
+// Shutdown stops all background listeners, discovery, and peer connections on app exit.
+func Shutdown(c *Controller) {
+	c.CancelConnect()
+	c.mu.Lock()
+	cancel := c.bgCancel
+	done := c.bgDone
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if done != nil {
 		select {
 		case <-done:
@@ -264,36 +888,33 @@ func Shutdown(c *Controller) {
 	}
 }
 
-func (c *Controller) peerStatus(p share.PeerStatus) {
+func (c *Controller) onPeer(p matrix.PeerInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	old, exists := c.status.Peers[p.Name]
 	if p.Connected {
-		c.status.Peers[p.Name] = DeviceStatus{Width: p.Bounds.W, Height: p.Bounds.H, Protocol: p.Minor}
-		if !exists {
-			c.record("success", p.Name+" 已连接")
-		} else if old.Width != p.Bounds.W || old.Height != p.Bounds.H {
-			c.record("info", p.Name+" 更新了屏幕尺寸")
-		}
-	} else if exists {
-		delete(c.status.Peers, p.Name)
+		c.record("success", fmt.Sprintf("%s (%s) 已互联", p.Name, p.OS))
+	} else {
 		c.record("info", p.Name+" 已断开")
 	}
 }
 
-func (c *Controller) clientStatus(s share.ConnectionStatus) {
+func (c *Controller) onRouting(r matrix.RoutingState, ptrFocus, keyFocus string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.status.Phase == "stopping" {
-		return
-	}
-	c.status.Phase, c.status.Protocol = s.Phase, s.Minor
-	if s.Err != nil {
-		c.status.Error = s.Err.Error()
-	} else if s.Phase == "connected" {
-		c.status.Error = ""
-		c.record("success", "已连接到主机 · 协议 1."+strconv.Itoa(int(s.Minor)))
-	}
+	c.config.Routing = r.Clone()
+	c.status.Routing = r.Clone()
+	c.status.Focus = ptrFocus
+	c.status.KeyboardFocus = keyFocus
+}
+
+func (c *Controller) onLayout(l share.Layout, activeID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.config.Layout = matrix.CloneLayout(l)
+	c.config.ActiveLayoutID = activeID
+	c.status.Layout = matrix.CloneLayout(l)
+	c.status.ActiveLayoutID = activeID
+	_ = saveConfig(c.dir, c.config)
 }
 
 type logSink struct{ controller *Controller }
@@ -301,7 +922,7 @@ type logSink struct{ controller *Controller }
 func (s logSink) Write(p []byte) (int, error) {
 	text := strings.TrimSpace(string(p))
 	level := "info"
-	if strings.HasPrefix(text, "peer ") || strings.HasPrefix(text, "connection ended") {
+	if strings.HasPrefix(text, "peer ") || strings.HasPrefix(text, "audio ") {
 		level = "error"
 	}
 	s.controller.mu.Lock()
@@ -316,6 +937,29 @@ func (c *Controller) record(level, text string) {
 		c.status.Records = c.status.Records[:99]
 	}
 	c.status.Records = append(c.status.Records, Record{Time: time.Now().Format("15:04:05"), Text: text, Level: level})
+}
+
+func clonePresets(src []matrix.Preset) []matrix.Preset {
+	out := make([]matrix.Preset, len(src))
+	for i, p := range src {
+		out[i] = p.Clone()
+	}
+	return out
+}
+
+func cloneLayoutPresets(src []matrix.LayoutPreset) []matrix.LayoutPreset {
+	out := make([]matrix.LayoutPreset, len(src))
+	for i, lp := range src {
+		out[i] = lp.Clone()
+	}
+	return out
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func addresses() []string {

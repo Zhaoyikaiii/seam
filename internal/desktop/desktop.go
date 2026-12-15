@@ -13,10 +13,23 @@ import (
 var ErrNoText = errors.New("clipboard has no supported text")
 
 type Decision struct {
+	// Capture enables both pointer and keyboard capture (legacy combined mode).
 	Capture bool
-	Warp    bool
-	Point   protocol.Point
+	// CapturePointer and CaptureKeyboard control pointer and keyboard capture independently.
+	CapturePointer  bool
+	CaptureKeyboard bool
+	// Consume swallows the triggering event without altering continuous capture state
+	// (used for global routing hotkeys while local).
+	Consume bool
+	// LeaderPending indicates a multi-key Leader sequence is in progress so the next
+	// local keydown should be inspected even without modifiers.
+	LeaderPending bool
+	Warp          bool
+	Point         protocol.Point
 }
+
+func (d Decision) PointerActive() bool  { return d.Capture || d.CapturePointer }
+func (d Decision) KeyboardActive() bool { return d.Capture || d.CaptureKeyboard }
 
 type Desktop interface {
 	Bounds() protocol.Rect

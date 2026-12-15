@@ -49,9 +49,11 @@ type winDesktop struct {
 	thread   atomic.Uint32
 	sentKeys map[uint16]keyboardInput
 	// Everything below is accessed only on the hook's message thread.
-	handle                func(protocol.Event) Decision
-	active, warpPending   bool
-	warp                  protocol.Point
+	handle                          func(protocol.Event) Decision
+	capturePointer, captureKeyboard bool
+	leaderPending                   bool
+	warpPending                     bool
+	warp                            protocol.Point
 	anchor                protocol.Point
 	keys                  [256]bool
 	forwarded             [256]uint16
@@ -166,7 +168,7 @@ func (d *winDesktop) Capture(ctx context.Context, handle func(protocol.Event) De
 	stop := context.AfterFunc(ctx, func() { postThreadMessage.Call(thread, wmQuit, 0, 0) })
 	defer stop()
 	defer func() {
-		if d.active {
+		if d.capturePointer || d.captureKeyboard {
 			d.decide(protocol.Event{Kind: protocol.Reset})
 		}
 		d.applyWarp()
@@ -190,18 +192,26 @@ func (d *winDesktop) Capture(ctx context.Context, handle func(protocol.Event) De
 
 func (d *winDesktop) decide(e protocol.Event) Decision {
 	decision := d.handle(e)
-	if d.active && !decision.Capture {
-		d.blockedKey, d.blockedButton = d.keys, d.buttons
-		clear(d.keys[:])
+	nextPtr := decision.PointerActive()
+	nextKey := decision.KeyboardActive()
+	if d.capturePointer && !nextPtr {
+		d.blockedButton = d.buttons
 		clear(d.buttons[:])
-		clear(d.forwarded[:])
-		d.keyCount, d.buttonCount = 0, 0
+		d.buttonCount = 0
 	}
-	if !d.active && decision.Capture {
+	if d.captureKeyboard && !nextKey {
+		d.blockedKey = d.keys
+		clear(d.keys[:])
+		clear(d.forwarded[:])
+		d.keyCount = 0
+	}
+	if !d.capturePointer && nextPtr {
 		d.anchor = d.rect.Center()
 		d.warp, d.warpPending = d.anchor, true
 	}
-	d.active = decision.Capture
+	d.capturePointer = nextPtr
+	d.captureKeyboard = nextKey
+	d.leaderPending = decision.LeaderPending
 	if decision.Warp {
 		d.warp, d.warpPending = decision.Point, true
 	}
@@ -214,7 +224,7 @@ func (d *winDesktop) decide(e protocol.Event) Decision {
 func (d *winDesktop) applyWarp() {
 	if d.warpPending {
 		d.warpPending = false
-		if err := injectMouse(d.rect, d.warp, 0x0001, 0, true); err != nil && d.active {
+		if err := injectMouse(d.rect, d.warp, 0x0001, 0, true); err != nil && (d.capturePointer || d.captureKeyboard) {
 			d.decide(protocol.Event{Kind: protocol.Reset})
 		}
 	}
@@ -238,20 +248,20 @@ func (d *winDesktop) mouseEvent(message uintptr, mouse *hookMouse) bool {
 	if mouse.extra == inputMark {
 		return false
 	}
-	wasActive := d.active
+	wasActive := d.capturePointer
 	switch message {
 	case 0x200:
 		p := protocol.Point{X: int(mouse.point.x), Y: int(mouse.point.y)}
-		if d.active {
+		if d.capturePointer {
 			if !d.warpPending && p != d.anchor {
 				d.decide(protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: p.X - d.anchor.X, Y: p.Y - d.anchor.Y}})
 			}
 		} else if !d.rect.Contains(p) || p.X <= d.rect.X || p.Y <= d.rect.Y || p.X >= d.rect.X+d.rect.W-1 || p.Y >= d.rect.Y+d.rect.H-1 {
 			d.decide(protocol.Event{Kind: protocol.Move, Point: p, Held: d.initiallyHeld()})
 		}
-		return wasActive || d.active
+		return wasActive || d.capturePointer
 	case 0x20a, 0x20e:
-		if d.active {
+		if d.capturePointer {
 			wheel := protocol.Point{Y: int(int16(mouse.data >> 16))}
 			if message == 0x20e {
 				wheel.X, wheel.Y = wheel.Y, 0
@@ -333,15 +343,26 @@ func (d *winDesktop) keyEvent(key *hookKey) bool {
 			d.keyCount--
 		}
 	}
-	if !d.active {
-		return false
-	}
-	kind := protocol.KeyUp
 	id := uint16(vk)
 	if vk == 0x0d && key.flags&1 != 0 {
 		id |= 0x100
 	}
 	mod := d.mods()
+	if !d.captureKeyboard {
+		isFnKey := vk >= 0x70 && vk <= 0x87 // F1-F24
+		hasHotkeyMod := mod&(protocol.Control|protocol.Alt|protocol.Super) != 0
+		if down && !wasDown && (d.leaderPending || hasHotkeyMod || isFnKey) {
+			if value := winKeyID(vk, key.scan, key.flags, mod); value != 0 {
+				res := d.decide(protocol.Event{Kind: protocol.KeyDown, Key: value, ID: id, Mods: mod, Count: 1, Local: true})
+				if res.Consume || d.captureKeyboard {
+					d.blockedKey[vk] = true
+					return true
+				}
+			}
+		}
+		return false
+	}
+	kind := protocol.KeyUp
 	value := d.forwarded[vk]
 	if down && !wasDown {
 		kind = protocol.KeyDown

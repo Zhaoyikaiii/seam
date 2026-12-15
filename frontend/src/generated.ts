@@ -4,6 +4,21 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AudioMetrics {
+  active: boolean;
+  capturing: boolean;
+  rendering: boolean;
+  level: number;
+  note: string;
+}
+
+export interface AudioRoute {
+  enabled: boolean;
+  sources: string[];
+  target: string;
+  muteSource: boolean;
+}
+
 export interface Cell {
   column: number;
   row: number;
@@ -12,12 +27,19 @@ export interface Cell {
 export interface Config {
   mode: string;
   layout: Layout;
+  layoutPresets: LayoutPreset[];
+  activeLayoutId: string;
   listen: string;
   server: string;
   name: string;
   trustedClients: string;
   trustedServer: string;
+  /** lowercase sha256 -> device name */
+  trustedPeers: Record<string, string>;
   clipboard: boolean;
+  routing: RoutingState;
+  presets: Preset[];
+  keymap: Keymap;
 }
 
 export interface DesktopappRecord {
@@ -27,9 +49,45 @@ export interface DesktopappRecord {
 }
 
 export interface DeviceStatus {
+  os: string;
   width: number;
   height: number;
+  audioCapture: boolean;
+  audioRender: boolean;
   protocol: number;
+}
+
+export interface DiscoveredDevice {
+  name: string;
+  os: string;
+  address: string;
+  fingerprint: string;
+  code: string;
+  trusted: boolean;
+  connected: boolean;
+  connecting: boolean;
+}
+
+export interface KeyBinding {
+  id: string;
+  label: string;
+  mode: string;
+  sequence: string;
+  action: string;
+  target: string;
+  source: string;
+  pinned: boolean;
+}
+
+export interface KeyboardRoute {
+  source: string;
+  target: string;
+}
+
+export interface Keymap {
+  leader: string;
+  timeoutMs: number;
+  bindings: KeyBinding[];
 }
 
 export interface Layout {
@@ -37,14 +95,83 @@ export interface Layout {
   screens: Record<string, Cell>;
 }
 
+export interface LayoutPreset {
+  id: string;
+  name: string;
+  layout: Layout;
+}
+
+export interface LeaderHint {
+  key: string;
+  label: string;
+}
+
+export interface LeaderState {
+  active: boolean;
+  prefix: string;
+  hints: LeaderHint[];
+}
+
+export interface OutgoingPair {
+  name: string;
+  os: string;
+  address: string;
+  fingerprint: string;
+  code: string;
+  waiting: boolean;
+}
+
+export interface PendingPair {
+  id: string;
+  name: string;
+  os: string;
+  address: string;
+  fingerprint: string;
+  code: string;
+}
+
+export interface PointerRoute {
+  source: string;
+  target: string;
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  shortcut: string;
+  pointer: PointerRoute;
+  keyboard: KeyboardRoute;
+  audio: AudioRoute;
+}
+
+export interface RoutingState {
+  pointer: PointerRoute;
+  keyboard: KeyboardRoute;
+  audio: AudioRoute;
+  presetId: string;
+  revision: number;
+}
+
 export interface Status {
   phase: string;
   focus: string;
+  keyboardFocus: string;
   error: string;
   address: string;
+  listenPort: number;
   protocol: number;
+  localName: string;
+  localOs: string;
   local: DeviceStatus;
   peers: Record<string, DeviceStatus>;
+  discovered: DiscoveredDevice[];
+  pending: PendingPair[];
+  outgoing: OutgoingPair | null;
+  routing: RoutingState;
+  layout: Layout;
+  activeLayoutId: string;
+  audio: AudioMetrics;
+  leader: LeaderState;
   records: DesktopappRecord[];
 }
 
@@ -58,10 +185,44 @@ export interface Workspace {
 // ---- Services ----
 
 export const Controller = {
+  /** AcceptPair approves an incoming pairing request from another LAN device. */
+  acceptPair: bind<[string], void>("Controller.AcceptPair", (id: string) => [id]),
+  /** ApplyLayoutPreset switches relative screen positions live and syncs across connected peers. */
+  applyLayoutPreset: bind<[string], Layout>("Controller.ApplyLayoutPreset", (id: string) => [id]),
+  /** ApplyPreset activates a routing preset instantaneously (live or offline). */
+  applyPreset: bind<[string], RoutingState>("Controller.ApplyPreset", (id: string) => [id]),
+  /** CancelConnect cancels an in-progress outgoing connection or approval wait. */
+  cancelConnect: bind<[], void>("Controller.CancelConnect", () => []),
+  /** ConnectPeer initiates a 1-click encrypted connection to a discovered or manual LAN device. */
+  connectPeer: bind<[string, string, string], void>("Controller.ConnectPeer", (address: string, fingerprint: string, name: string) => [address, fingerprint, name]),
   copyFingerprint: bind<[], void>("Controller.CopyFingerprint", () => []),
+  /** CycleChannel cycles pointer, keyboard, or audio target live. */
+  cycleChannel: bind<[string], RoutingState>("Controller.CycleChannel", (channel: string) => [channel]),
+  /** DisconnectAll disconnects every active peer while keeping LAN discovery ready. */
+  disconnectAll: bind<[], void>("Controller.DisconnectAll", () => []),
+  /** DisconnectPeer closes a single connected peer session without stopping LAN discovery. */
+  disconnectPeer: bind<[string], void>("Controller.DisconnectPeer", (name: string) => [name]),
+  /** ForgetTrusted removes a previously paired device from the trusted list. */
+  forgetTrusted: bind<[string], void>("Controller.ForgetTrusted", (fingerprint: string) => [fingerprint]),
+  /** RefreshDiscovery sends an immediate LAN discovery probe. */
+  refreshDiscovery: bind<[], void>("Controller.RefreshDiscovery", () => []),
+  /** RejectPair declines an incoming pairing request. */
+  rejectPair: bind<[string], void>("Controller.RejectPair", (id: string) => [id]),
+  /** ResetKeymap restores the streamlined default pointer/audio Leader bindings. */
+  resetKeymap: bind<[], Keymap>("Controller.ResetKeymap", () => []),
+  /** RunBinding executes any configured command binding by ID (works live or offline). */
+  runBinding: bind<[string], RoutingState>("Controller.RunBinding", (id: string) => [id]),
   save: bind<[Config], void>("Controller.Save", (cfg: Config) => [cfg]),
-  start: bind<[Config], void>("Controller.Start", (cfg: Config) => [cfg]),
+  /** SaveKeymap persists the Leader key and custom command bindings and applies them live. */
+  saveKeymap: bind<[Keymap], Keymap>("Controller.SaveKeymap", (km: Keymap) => [km]),
+  /** SaveLayoutPresets persists saved relative screen arrangements and updates the live node. */
+  saveLayoutPresets: bind<[LayoutPreset[]], void>("Controller.SaveLayoutPresets", (presets: LayoutPreset[]) => [presets]),
+  /** SavePresets persists custom presets and updates the active node immediately. */
+  savePresets: bind<[Preset[]], void>("Controller.SavePresets", (presets: Preset[]) => [presets]),
+  /** SetRouting switches pointer, keyboard, or audio routing live (even while connected). */
+  setRouting: bind<[RoutingState], RoutingState>("Controller.SetRouting", (next: RoutingState) => [next]),
   status: bind<[], Status>("Controller.Status", () => []),
+  /** Stop disconnects all peers and stops background services (called on app quit or tray Stop). */
   stop: bind<[], void>("Controller.Stop", () => []),
   workspace: bind<[], Workspace>("Controller.Workspace", () => []),
 } as const;
@@ -70,6 +231,7 @@ export const Controller = {
 export const Panel = {
   dismiss: bind<[], void>("Panel.Dismiss", () => []),
   quit: bind<[], void>("Panel.Quit", () => []),
+  /** SetExpanded is retained for binding compatibility; the Raycast panel uses one unified window size. */
   setExpanded: bind<[boolean], void>("Panel.SetExpanded", (expanded: boolean) => [expanded]),
   shortcutAvailable: bind<[], boolean>("Panel.ShortcutAvailable", () => []),
 } as const;

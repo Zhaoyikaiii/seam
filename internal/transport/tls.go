@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -102,6 +103,65 @@ func ClientConfig(cert, key string, pins Pins) (*tls.Config, error) {
 	config.InsecureSkipVerify = true
 	config.VerifyConnection = pins.verify
 	return config, nil
+}
+
+// PairingServerConfig accepts any valid mTLS client certificate so the application layer
+// can either auto-trust known fingerprints or prompt the user for 1-click approval.
+func PairingServerConfig(cert, key string) (*tls.Config, error) {
+	if cert == "" || key == "" {
+		return nil, errors.New("TLS server requires cert and key")
+	}
+	config, err := CertConfig(cert, key)
+	if err != nil {
+		return nil, err
+	}
+	config.ClientAuth = tls.RequireAnyClientCert
+	config.VerifyConnection = verifyValidityOnly
+	return config, nil
+}
+
+// PairingClientConfig builds a client mTLS config pinned to expectedPin when provided,
+// or verifying certificate validity when pairing via manual IP + 6-digit code.
+func PairingClientConfig(cert, key, expectedPin string) (*tls.Config, error) {
+	if strings.TrimSpace(expectedPin) != "" {
+		pins, err := ParsePins(expectedPin)
+		if err != nil {
+			return nil, err
+		}
+		return ClientConfig(cert, key, pins)
+	}
+	config, err := CertConfig(cert, key)
+	if err != nil {
+		return nil, err
+	}
+	config.InsecureSkipVerify = true
+	config.VerifyConnection = verifyValidityOnly
+	return config, nil
+}
+
+func verifyValidityOnly(state tls.ConnectionState) error {
+	if len(state.PeerCertificates) == 0 {
+		return errors.New("peer did not provide a certificate")
+	}
+	cert := state.PeerCertificates[0]
+	now := time.Now()
+	if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
+		return errors.New("peer certificate is outside its validity period")
+	}
+	return nil
+}
+
+// PeerFingerprint returns the lowercase hex SHA-256 fingerprint of a TLS peer certificate.
+func PeerFingerprint(conn net.Conn) string {
+	tc, ok := conn.(*tls.Conn)
+	if !ok {
+		return ""
+	}
+	state := tc.ConnectionState()
+	if len(state.PeerCertificates) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(state.PeerCertificates[0].Raw))
 }
 
 func Fingerprint(path string) (string, error) {

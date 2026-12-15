@@ -53,8 +53,8 @@ func (p *Panel) ready(controller *desktopapp.Controller) {
 	}
 	p.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: "Deskflow Go", URL: "/", Frameless: true, AlwaysOnTop: p.resident(),
-		Width: 704, Height: 455, MinWidth: 548, MinHeight: 340, CornerRadius: 14,
-		BackgroundColor: "#18181E",
+		Width: 780, Height: 520, MinWidth: 620, MinHeight: 420, CornerRadius: 12,
+		BackgroundColor: "#181818",
 	})
 	p.window.OnClose(func(event *mygo.CloseEvent) {
 		if !p.quitting && p.resident() {
@@ -94,10 +94,7 @@ func (p *Panel) hide() {
 func (p *Panel) resize() {
 	display := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
 	area := display.WorkArea
-	width, height := 704, 455
-	if p.expanded {
-		width, height = 946, 650
-	}
+	width, height := 780, 520
 	if area.Width > 0 && area.Height > 0 {
 		width, height = min(width, area.Width), min(height, area.Height)
 	}
@@ -107,12 +104,10 @@ func (p *Panel) resize() {
 	}
 }
 
+// SetExpanded is retained for binding compatibility; the Raycast panel uses one unified window size.
 func (p *Panel) SetExpanded(expanded bool) {
 	mygo.RunOnMain(func() {
-		if p.window != nil && p.expanded != expanded {
-			p.expanded = expanded
-			p.resize()
-		}
+		p.expanded = expanded
 	})
 }
 

@@ -123,23 +123,23 @@ func (d *xDesktop) blankCursor() (xproto.Cursor, error) {
 	return cursor, err
 }
 
-func (d *xDesktop) grab(cursor xproto.Cursor) bool {
+func (d *xDesktop) grabPointer(cursor xproto.Cursor) bool {
 	pointer, err := xproto.GrabPointer(d.conn, false, d.root, xproto.EventMaskPointerMotion|xproto.EventMaskButtonPress|xproto.EventMaskButtonRelease,
 		xproto.GrabModeAsync, xproto.GrabModeAsync, d.root, cursor, xproto.TimeCurrentTime).Reply()
-	if err != nil || pointer.Status != xproto.GrabStatusSuccess {
-		return false
-	}
-	keyboard, err := xproto.GrabKeyboard(d.conn, false, d.root, xproto.TimeCurrentTime, xproto.GrabModeAsync, xproto.GrabModeAsync).Reply()
-	if err == nil && keyboard.Status == xproto.GrabStatusSuccess {
-		return true
-	}
-	xproto.UngrabPointer(d.conn, xproto.TimeCurrentTime)
-	return false
+	return err == nil && pointer.Status == xproto.GrabStatusSuccess
 }
 
-func (d *xDesktop) ungrab() {
-	xproto.UngrabKeyboard(d.conn, xproto.TimeCurrentTime)
+func (d *xDesktop) grabKeyboard() bool {
+	keyboard, err := xproto.GrabKeyboard(d.conn, false, d.root, xproto.TimeCurrentTime, xproto.GrabModeAsync, xproto.GrabModeAsync).Reply()
+	return err == nil && keyboard.Status == xproto.GrabStatusSuccess
+}
+
+func (d *xDesktop) ungrabPointer() {
 	xproto.UngrabPointer(d.conn, xproto.TimeCurrentTime)
+}
+
+func (d *xDesktop) ungrabKeyboard() {
+	xproto.UngrabKeyboard(d.conn, xproto.TimeCurrentTime)
 }
 
 func (d *xDesktop) warp(p protocol.Point) {
@@ -177,11 +177,16 @@ func (d *xDesktop) Capture(ctx context.Context, handle func(protocol.Event) Deci
 	defer poll.Stop()
 	center := d.rect.Center()
 	last := protocol.Point{X: -1, Y: -1}
-	active, warping := false, false
+	ptrActive, keyActive, warping := false, false, false
 	var pressed [256]uint16
 	defer func() {
-		if active {
-			d.ungrab()
+		if ptrActive {
+			d.ungrabPointer()
+		}
+		if keyActive {
+			d.ungrabKeyboard()
+		}
+		if ptrActive || keyActive {
 			if decision := handle(protocol.Event{Kind: protocol.Reset}); decision.Warp {
 				d.warp(decision.Point)
 			}
@@ -189,20 +194,30 @@ func (d *xDesktop) Capture(ctx context.Context, handle func(protocol.Event) Deci
 	}()
 	apply := func(e protocol.Event) {
 		decision := handle(e)
-		if decision.Capture && !active {
-			if !d.grab(cursor) {
+		wantPtr, wantKey := decision.PointerActive(), decision.KeyboardActive()
+		if wantPtr && !ptrActive {
+			if !d.grabPointer(cursor) {
 				decision = handle(protocol.Event{Kind: protocol.Reset})
+				wantPtr, wantKey = decision.PointerActive(), decision.KeyboardActive()
 			} else {
-				active, warping = true, true
+				ptrActive, warping = true, true
 				last = e.Point
 				d.warp(center)
 				poll.Stop()
 			}
-		} else if active && !decision.Capture {
-			d.ungrab()
-			active, warping = false, false
-			clear(pressed[:])
+		} else if ptrActive && !wantPtr {
+			d.ungrabPointer()
+			ptrActive, warping = false, false
 			poll.Reset(pollRate)
+		}
+		if wantKey && !keyActive {
+			if d.grabKeyboard() {
+				keyActive = true
+			}
+		} else if keyActive && !wantKey {
+			d.ungrabKeyboard()
+			keyActive = false
+			clear(pressed[:])
 		}
 		if decision.Warp {
 			last = decision.Point
@@ -216,7 +231,7 @@ func (d *xDesktop) Capture(ctx context.Context, handle func(protocol.Event) Deci
 		case <-d.wake:
 			apply(protocol.Event{Kind: protocol.Check})
 		case <-poll.C:
-			if active {
+			if ptrActive {
 				continue
 			}
 			p, err := xproto.QueryPointer(d.conn, d.root).Reply()
@@ -251,7 +266,7 @@ func (d *xDesktop) Capture(ctx context.Context, handle func(protocol.Event) Deci
 				_ = d.loadKeys()
 				continue
 			}
-			if !active {
+			if !ptrActive && !keyActive {
 				continue
 			}
 			switch event := event.(type) {
@@ -267,7 +282,7 @@ func (d *xDesktop) Capture(ctx context.Context, handle func(protocol.Event) Deci
 					apply(protocol.Event{Kind: protocol.Relative, Point: move})
 				}
 				margin := min(100, min(d.rect.W, d.rect.H)/4)
-				if active && !warping && (point.X < margin || point.Y < margin || point.X >= d.rect.W-margin || point.Y >= d.rect.H-margin) {
+				if ptrActive && !warping && (point.X < margin || point.Y < margin || point.X >= d.rect.W-margin || point.Y >= d.rect.H-margin) {
 					warping = true
 					d.warp(center)
 				}

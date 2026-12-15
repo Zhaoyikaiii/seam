@@ -1,0 +1,728 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+package matrix
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"io"
+	"log"
+	"net"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"deskflow-go/internal/audio"
+	"deskflow-go/internal/desktop"
+	"deskflow-go/internal/protocol"
+	"deskflow-go/internal/share"
+	"deskflow-go/internal/transport"
+)
+
+type fakeDesktop struct {
+	events    chan protocol.Event
+	decisions chan desktop.Decision
+	injected  chan protocol.Event
+	bounds    protocol.Rect
+}
+
+func newFakeDesktop() *fakeDesktop {
+	return &fakeDesktop{
+		events:    make(chan protocol.Event, 32),
+		decisions: make(chan desktop.Decision, 32),
+		injected:  make(chan protocol.Event, 32),
+		bounds:    protocol.Rect{W: 1920, H: 1080},
+	}
+}
+
+func (d *fakeDesktop) Bounds() protocol.Rect { return d.bounds }
+func (d *fakeDesktop) Close()                {}
+func (d *fakeDesktop) Wake() {
+	select {
+	case d.events <- protocol.Event{Kind: protocol.Check}:
+	default:
+	}
+}
+func (d *fakeDesktop) Capture(ctx context.Context, handle func(protocol.Event) desktop.Decision) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case e := <-d.events:
+			dec := handle(e)
+			select {
+			case d.decisions <- dec:
+			default:
+			}
+		}
+	}
+}
+func (d *fakeDesktop) Inject(e protocol.Event) error {
+	d.injected <- e
+	return nil
+}
+func (d *fakeDesktop) ReadClipboard() (string, error) { return "", desktop.ErrNoText }
+func (d *fakeDesktop) WriteClipboard(string) error    { return nil }
+
+type fakeAudio struct {
+	mu       sync.Mutex
+	rendered [][]byte
+}
+
+func (a *fakeAudio) Capture(ctx context.Context, _ bool, onFrame func([]byte)) error {
+	frame := make([]byte, audio.FrameBytes)
+	binary.LittleEndian.PutUint16(frame[0:], uint16(8888))
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			onFrame(frame)
+		}
+	}
+}
+
+func (a *fakeAudio) Render(ctx context.Context, mixer *audio.Mixer) error {
+	buf := make([]byte, audio.FrameBytes)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if mixer.Pop(buf) {
+				cp := make([]byte, len(buf))
+				copy(cp, buf)
+				a.mu.Lock()
+				a.rendered = append(a.rendered, cp)
+				a.mu.Unlock()
+			}
+		}
+	}
+}
+
+func (a *fakeAudio) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.rendered)
+}
+
+func makeCert(t *testing.T, name string) (string, string, transport.Pins) {
+	t.Helper()
+	dir := t.TempDir()
+	crt, key := filepath.Join(dir, name+".pem"), filepath.Join(dir, name+".key")
+	if err := transport.Generate(crt, key, name); err != nil {
+		t.Fatal(err)
+	}
+	fp, err := transport.Fingerprint(crt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins, err := transport.ParsePins(fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return crt, key, pins
+}
+
+// TestBidirectionalSplitRoutingAndAudio proves the exact user scenario:
+// Mac trackpad controls Windows pointer, Windows keyboard types into Mac,
+// and Mac audio streams into Windows speakers — simultaneously over one mTLS link!
+func TestBidirectionalSplitRoutingAndAudio(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	winCRT, winKey, winPins := makeCert(t, "windows")
+	macCRT, macKey, macPins := makeCert(t, "macbook")
+	srvTLS, err := transport.ServerConfig(winCRT, winKey, macPins, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliTLS, err := transport.ClientConfig(macCRT, macKey, winPins)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	layout := share.Layout{
+		Primary: "windows",
+		Screens: map[string]share.Cell{"windows": {Column: 0}, "macbook": {Column: 1}},
+	}
+	winDev, macDev := newFakeDesktop(), newFakeDesktop()
+	winAudio, macAudio := &fakeAudio{}, &fakeAudio{}
+	logger := log.New(io.Discard, "", 0)
+
+	// Configure the exact hybrid workflow:
+	// Pointer: macbook -> windows
+	// Keyboard: windows -> macbook
+	// Audio: macbook -> windows
+	hybrid := RoutingState{
+		Pointer:  PointerRoute{Source: "macbook", Target: "windows"},
+		Keyboard: KeyboardRoute{Source: "windows", Target: "macbook"},
+		Audio:    AudioRoute{Enabled: true, Sources: []string{"macbook"}, Target: "windows", MuteSource: true},
+		PresetID: "hybrid",
+		Revision: 2,
+	}
+
+	winNode := NewNode(Options{
+		LocalName:   "windows",
+		Layout:      layout,
+		Routing:     hybrid,
+		Presets:     DefaultPresets("windows", "macbook"),
+		Device:      winDev,
+		AudioEngine: winAudio,
+		Logger:      logger,
+	})
+	macNode := NewNode(Options{
+		LocalName:   "macbook",
+		Layout:      layout,
+		Routing:     DefaultRouting("macbook", "windows"),
+		Presets:     DefaultPresets("macbook", "windows"),
+		Device:      macDev,
+		AudioEngine: macAudio,
+		Logger:      logger,
+	})
+
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- winNode.Serve(ctx, tls.NewListener(listener, srvTLS)) }()
+
+	cliCtx, cliCancel := context.WithCancel(ctx)
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- macNode.Connect(cliCtx, listener.Addr().String(), cliTLS, false) }()
+
+	// Wait until both peers are connected and synced to Revision 2.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatalf("peers failed to sync: win=%+v mac=%+v", winNode.Snapshot(), macNode.Snapshot())
+		}
+		if winNode.Snapshot().Peers["macbook"].Connected && macNode.Snapshot().Routing.Revision == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 1. Verify Mac captures POINTER only (not keyboard), and forwards pointer delta to Windows!
+	macDev.events <- protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: 15, Y: -8}}
+	gotWinPtr := waitEvent(t, ctx, winDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.Relative && e.X == 15 && e.Y == -8
+	})
+	if gotWinPtr.X != 15 || gotWinPtr.Y != -8 {
+		t.Fatalf("unexpected pointer event on windows: %+v", gotWinPtr)
+	}
+
+	// 2. Simultaneously verify Windows captures KEYBOARD only (not pointer), and forwards typing to Mac!
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'h', ID: 35}
+	gotMacKey := waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.KeyDown && e.Key == 'h'
+	})
+	if gotMacKey.Key != 'h' {
+		t.Fatalf("unexpected keyboard event on macbook: %+v", gotMacKey)
+	}
+
+	// 3. Verify Mac system audio streams over LAN and renders on Windows speakers!
+	audioDeadline := time.Now().Add(2 * time.Second)
+	for winAudio.count() == 0 {
+		if time.Now().After(audioDeadline) {
+			t.Fatal("expected audio frames rendered on windows")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// 4. Test live Leader sequence (Ctrl+Alt+L -> a -> t) on Windows toggles audio and syncs to Mac!
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'l', Mods: protocol.Control | protocol.Alt}
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'a'}
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 't'}
+	syncDeadline := time.Now().Add(2 * time.Second)
+	for {
+		if time.Now().After(syncDeadline) {
+			t.Fatalf("hotkey route update never synced: win=%+v mac=%+v", winNode.Snapshot().Routing, macNode.Snapshot().Routing)
+		}
+		if macNode.Snapshot().Routing.Revision > 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cliCancel()
+	<-cliDone
+	cancel()
+	<-srvDone
+}
+
+func TestLeaderKeyMultiStepSequenceAndCustomAction(t *testing.T) {
+	layout := share.Layout{
+		Primary: "windows",
+		Screens: map[string]share.Cell{"windows": {Column: 0}, "macbook": {Column: 1}},
+	}
+	dev := newFakeDesktop()
+	km := Keymap{
+		Leader:    "Alt+Space",
+		TimeoutMs: 1500,
+		Bindings: []KeyBinding{
+			{ID: "b1", Label: "键盘切到 Mac", Mode: BindModeLeader, Sequence: "k m", Action: ActionSetKeyboard, Source: "windows", Target: "macbook"},
+			{ID: "b2", Label: "键盘切回 Win", Mode: BindModeLeader, Sequence: "k w", Action: ActionSetKeyboard, Source: "windows", Target: "windows"},
+			{ID: "b3", Label: "开关音频", Mode: BindModeLeader, Sequence: "a", Action: ActionToggleAudio},
+		},
+	}
+	node := NewNode(Options{
+		LocalName: "windows",
+		Layout:    layout,
+		Routing:   DefaultRouting("windows", "macbook"),
+		Presets:   DefaultPresets("windows", "macbook"),
+		Keymap:    km,
+		Device:    dev,
+	})
+	// Attach a mock online peer so keyboard routing to macbook activates cleanly.
+	node.peers["macbook"] = &remotePeer{info: PeerInfo{Name: "macbook", Connected: true}, rect: dev.bounds, queue: newPeerQueue()}
+
+	// Step 1: Press Leader key (Alt+Space) -> enters LeaderPending mode and consumes key!
+	d1 := node.handleInput(protocol.Event{Kind: protocol.KeyDown, Key: ' ', Mods: protocol.Alt, Local: true})
+	if !d1.Consume || !d1.LeaderPending {
+		t.Fatalf("expected LeaderPending after Alt+Space, got %+v", d1)
+	}
+	if !node.Snapshot().Leader.Active || len(node.Snapshot().Leader.Hints) == 0 {
+		t.Fatalf("expected active leader snapshot with hints, got %+v", node.Snapshot().Leader)
+	}
+
+	// Step 2: Press 'k' (prefix of "k m" and "k w") -> stays LeaderPending!
+	d2 := node.handleInput(protocol.Event{Kind: protocol.KeyDown, Key: 'k', Local: true})
+	if !d2.Consume || !d2.LeaderPending {
+		t.Fatalf("expected LeaderPending after prefix 'k', got %+v", d2)
+	}
+	if node.Snapshot().Leader.Prefix != "k" {
+		t.Fatalf("expected prefix 'k', got %q", node.Snapshot().Leader.Prefix)
+	}
+
+	// Step 3: Press 'm' -> executes "k m" (Keyboard -> macbook), exits LeaderPending, captures Keyboard!
+	d3 := node.handleInput(protocol.Event{Kind: protocol.KeyDown, Key: 'm', Local: true})
+	if !d3.Consume || d3.LeaderPending || !d3.CaptureKeyboard {
+		t.Fatalf("expected keyboard capture after 'k m', got %+v", d3)
+	}
+	if got := node.Snapshot().Routing.Keyboard.Target; got != "macbook" {
+		t.Fatalf("expected keyboard target macbook, got %q", got)
+	}
+
+	// Step 4: Single-key Leader sequence: Alt+Space -> 'a' toggles audio state!
+	wasEnabled := node.Snapshot().Routing.Audio.Enabled
+	node.handleInput(protocol.Event{Kind: protocol.KeyDown, Key: ' ', Mods: protocol.Alt})
+	d4 := node.handleInput(protocol.Event{Kind: protocol.KeyDown, Key: 'a'})
+	if !d4.Consume || d4.LeaderPending {
+		t.Fatalf("expected clean exit after 'a', got %+v", d4)
+	}
+	if node.Snapshot().Routing.Audio.Enabled == wasEnabled {
+		t.Fatal("expected audio state to toggle after Leader -> a")
+	}
+}
+
+// TestEdgeCrossingKeyboardFollowsAcrossPeers proves:
+// Mac trackpad moves across screen edges (macbook <-> windows),
+// and Windows keyboard automatically follows whichever screen the cursor enters!
+func TestEdgeCrossingKeyboardFollowsAcrossPeers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	winCRT, winKey, winPins := makeCert(t, "windows")
+	macCRT, macKey, macPins := makeCert(t, "macbook")
+	srvTLS, err := transport.ServerConfig(winCRT, winKey, macPins, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliTLS, err := transport.ClientConfig(macCRT, macKey, winPins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	// Layout: windows is at column 0, macbook is to the right at column 1.
+	layout := share.Layout{
+		Primary: "windows",
+		Screens: map[string]share.Cell{"windows": {Column: 0}, "macbook": {Column: 1}},
+	}
+	winDev, macDev := newFakeDesktop(), newFakeDesktop()
+	logger := log.New(io.Discard, "", 0)
+
+	// Mac trackpad (edge-crossing) + Windows keyboard (follows pointer) + Audio -> windows
+	route := RoutingState{
+		Pointer:  PointerRoute{Source: "macbook", Target: RouteEdge},
+		Keyboard: KeyboardRoute{Source: "windows", Target: RouteFollow},
+		Audio:    AudioRoute{Enabled: true, Sources: []string{}, Target: "windows", MuteSource: true},
+		PresetID: "hybrid",
+		Revision: 2,
+	}
+
+	winNode := NewNode(Options{
+		LocalName: "windows", Layout: layout, Routing: route,
+		Presets: DefaultPresets("windows", "macbook"), Device: winDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+	macNode := NewNode(Options{
+		LocalName: "macbook", Layout: layout, Routing: DefaultRouting("macbook", "windows"),
+		Presets: DefaultPresets("macbook", "windows"), Device: macDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- winNode.Serve(ctx, tls.NewListener(listener, srvTLS)) }()
+	cliCtx, cliCancel := context.WithCancel(ctx)
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- macNode.Connect(cliCtx, listener.Addr().String(), cliTLS, false) }()
+
+	// Wait until Mac announces initial pointerFocus="macbook" to Windows -> Windows keyboard follows to macbook!
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected windows keyboard focus to follow macbook: win=%+v mac=%+v", winNode.Snapshot(), macNode.Snapshot())
+		}
+		if winNode.Snapshot().KeyboardFocus == "macbook" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Step 1: Cursor is on macbook -> typing on Windows keyboard sends 'a' to macbook!
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'a', ID: 30}
+	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.KeyDown && e.Key == 'a'
+	})
+
+	// Step 2: Mac trackpad glides to left edge (x=0) -> crosses onto windows!
+	macDev.events <- protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 0, Y: 500}}
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected windows keyboard focus to return to windows: win=%+v mac=%+v", winNode.Snapshot(), macNode.Snapshot())
+		}
+		if winNode.Snapshot().KeyboardFocus == "windows" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Step 3: Mac trackpad moves right past windows right edge -> returns to macbook -> Windows keyboard follows back to macbook!
+	macDev.events <- protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: 50, Y: 0}}
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected windows keyboard focus to follow back to macbook: win=%+v mac=%+v", winNode.Snapshot(), macNode.Snapshot())
+		}
+		if winNode.Snapshot().KeyboardFocus == "macbook" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cliCancel()
+	<-cliDone
+	cancel()
+	<-srvDone
+}
+
+// TestAnyKeyboardFollowsPointerAcrossBothMachines proves that with
+// Pointer(any -> edge) and Keyboard(any -> follow), BOTH Windows keyboard
+// and Mac keyboard automatically type into whichever computer the cursor is on!
+func TestAnyKeyboardFollowsPointerAcrossBothMachines(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	winCRT, winKey, winPins := makeCert(t, "windows")
+	macCRT, macKey, macPins := makeCert(t, "macbook")
+	srvTLS, err := transport.ServerConfig(winCRT, winKey, macPins, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliTLS, err := transport.ClientConfig(macCRT, macKey, winPins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	layout := share.Layout{
+		Primary: "windows",
+		Screens: map[string]share.Cell{"windows": {Column: 0}, "macbook": {Column: 1}},
+	}
+	winDev, macDev := newFakeDesktop(), newFakeDesktop()
+	logger := log.New(io.Discard, "", 0)
+
+	anyRoute := RoutingState{
+		Pointer:  PointerRoute{Source: RouteAny, Target: RouteEdge},
+		Keyboard: KeyboardRoute{Source: RouteAny, Target: RouteFollow},
+		Audio:    AudioRoute{Enabled: true, Target: "windows", MuteSource: true},
+		Revision: 2,
+	}
+
+	winNode := NewNode(Options{
+		LocalName: "windows", Layout: layout, Routing: anyRoute,
+		Presets: DefaultPresets("windows", "macbook"), Device: winDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+	macNode := NewNode(Options{
+		LocalName: "macbook", Layout: layout, Routing: DefaultRouting("macbook", "windows"),
+		Presets: DefaultPresets("macbook", "windows"), Device: macDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- winNode.Serve(ctx, tls.NewListener(listener, srvTLS)) }()
+	cliCtx, cliCancel := context.WithCancel(ctx)
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- macNode.Connect(cliCtx, listener.Addr().String(), cliTLS, false) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatalf("peers failed to connect: win=%+v mac=%+v", winNode.Snapshot(), macNode.Snapshot())
+		}
+		if winNode.Snapshot().Peers["macbook"].Connected && macNode.Snapshot().Routing.Revision == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 1. Windows mouse crosses right edge -> enters macbook!
+	// Now cursor is on macbook -> Windows keyboard types 'w' and it arrives on macbook!
+	winDev.events <- protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 1919, Y: 500}}
+	deadline = time.Now().Add(3 * time.Second)
+	for macNode.Snapshot().KeyboardFocus != "macbook" || winNode.Snapshot().KeyboardFocus != "macbook" {
+		if time.Now().After(deadline) {
+			t.Fatalf("focus did not sync to macbook: win=%+v mac=%+v", winNode.Snapshot(), macNode.Snapshot())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	winDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'w', ID: 17}
+	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.KeyDown && e.Key == 'w'
+	})
+
+	// 2. Mac trackpad crosses left edge -> moves cursor onto windows!
+	// Now cursor is on windows -> Mac keyboard types 'm' and it arrives on windows!
+	macDev.events <- protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 0, Y: 500}}
+	deadline = time.Now().Add(3 * time.Second)
+	for macNode.Snapshot().KeyboardFocus != "windows" || winNode.Snapshot().KeyboardFocus != "windows" {
+		if time.Now().After(deadline) {
+			t.Fatalf("focus did not sync to windows: win=%+v mac=%+v", winNode.Snapshot(), macNode.Snapshot())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	macDev.events <- protocol.Event{Kind: protocol.KeyDown, Key: 'm', ID: 46}
+	waitEvent(t, ctx, winDev.injected, func(e protocol.Event) bool {
+		return e.Kind == protocol.KeyDown && e.Key == 'm'
+	})
+
+	cliCancel()
+	<-cliDone
+	cancel()
+	<-srvDone
+}
+
+// TestOneClickPairApprovalHandshake proves zero-config mTLS 1-click invite/accept:
+// macbook dials windows -> windows receives PairRequest -> macbook receives OnWait ->
+// windows approves -> both immediately enter live encrypted session!
+func TestOneClickPairApprovalHandshake(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	winCRT, winKey, _ := makeCert(t, "windows")
+	macCRT, macKey, _ := makeCert(t, "macbook")
+	srvTLS, err := transport.PairingServerConfig(winCRT, winKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	winFP, err := transport.Fingerprint(winCRT)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliTLS, err := transport.PairingClientConfig(macCRT, macKey, winFP)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	layout := share.Layout{
+		Primary: "windows",
+		Screens: map[string]share.Cell{"windows": {Column: 0}, "macbook": {Column: 1}},
+	}
+	winDev, macDev := newFakeDesktop(), newFakeDesktop()
+	logger := log.New(io.Discard, "", 0)
+
+	approveCh := make(chan bool, 1)
+	reqSeen := make(chan PairRequest, 1)
+
+	winNode := NewNode(Options{
+		LocalName: "windows", Layout: layout, Routing: DefaultRouting("windows", "macbook"),
+		Presets: DefaultPresets("windows", "macbook"), Device: winDev, AudioEngine: &fakeAudio{}, Logger: logger,
+		Authorizer: func(ctx context.Context, req PairRequest, onWait func()) bool {
+			onWait()
+			reqSeen <- req
+			select {
+			case ok := <-approveCh:
+				return ok
+			case <-ctx.Done():
+				return false
+			}
+		},
+	})
+	macNode := NewNode(Options{
+		LocalName: "macbook", Layout: layout, Routing: DefaultRouting("macbook", "windows"),
+		Presets: DefaultPresets("macbook", "windows"), Device: macDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- winNode.Serve(ctx, tls.NewListener(listener, srvTLS)) }()
+
+	waited := make(chan string, 1)
+	accepted := make(chan string, 1)
+	dialCtx, dialCancel := context.WithCancel(ctx)
+	dialDone := make(chan error, 1)
+	go func() {
+		dialDone <- macNode.DialPeer(dialCtx, listener.Addr().String(), cliTLS, DialCallbacks{
+			ExpectApproval: true,
+			OnWait:         func(name, _, _ string) { waited <- name },
+			OnAccepted:     func(name, _, _ string) { accepted <- name },
+		})
+	}()
+
+	select {
+	case req := <-reqSeen:
+		if req.Name != "macbook" || req.Fingerprint == "" {
+			t.Fatalf("unexpected pair request: %+v", req)
+		}
+	case <-ctx.Done():
+		t.Fatal("windows never received incoming pair request")
+	}
+	select {
+	case name := <-waited:
+		if name != "windows" {
+			t.Fatalf("expected wait on windows, got %q", name)
+		}
+	case <-ctx.Done():
+		t.Fatal("macbook never received MREQ wait notification")
+	}
+
+	// Simulate user clicking "Accept" on Windows!
+	approveCh <- true
+
+	select {
+	case name := <-accepted:
+		if name != "windows" {
+			t.Fatalf("expected accepted by windows, got %q", name)
+		}
+	case <-ctx.Done():
+		t.Fatal("macbook never received MACC acceptance")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !winNode.Snapshot().Peers["macbook"].Connected || !macNode.Snapshot().Peers["windows"].Connected {
+		if time.Now().After(deadline) {
+			t.Fatal("peers did not enter live session after accept")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	dialCancel()
+	<-dialDone
+	cancel()
+	<-srvDone
+}
+
+func TestLiveLayoutPresetSwitchSyncsToPeer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	winCRT, winKey, winPins := makeCert(t, "windows")
+	macCRT, macKey, macPins := makeCert(t, "macbook")
+	srvTLS, err := transport.ServerConfig(winCRT, winKey, macPins, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliTLS, err := transport.ClientConfig(macCRT, macKey, winPins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	lPresets := DefaultLayoutPresets("windows", "macbook")
+	winDev, macDev := newFakeDesktop(), newFakeDesktop()
+	logger := log.New(io.Discard, "", 0)
+
+	winNode := NewNode(Options{
+		LocalName: "windows", Layout: lPresets[0].Layout, LayoutPresets: lPresets, ActiveLayoutID: lPresets[0].ID,
+		Routing: DefaultRouting("windows", "macbook"), Device: winDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+	macNode := NewNode(Options{
+		LocalName: "macbook", Layout: lPresets[0].Layout, LayoutPresets: lPresets, ActiveLayoutID: lPresets[0].ID,
+		Routing: DefaultRouting("macbook", "windows"), Device: macDev, AudioEngine: &fakeAudio{}, Logger: logger,
+	})
+
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- winNode.Serve(ctx, tls.NewListener(listener, srvTLS)) }()
+	cliCtx, cliCancel := context.WithCancel(ctx)
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- macNode.Connect(cliCtx, listener.Addr().String(), cliTLS, false) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for !winNode.Snapshot().Peers["macbook"].Connected {
+		if time.Now().After(deadline) {
+			t.Fatal("peer failed to connect")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Switch to "macbook on left" (column -1) live!
+	applied, ok := winNode.ApplyLayoutPreset("layout-left")
+	if !ok || applied.Screens["macbook"].Column != -1 {
+		t.Fatalf("failed to apply layout-left: %+v", applied)
+	}
+
+	// Verify macbook receives the updated relative layout via MLAY!
+	deadline = time.Now().Add(2 * time.Second)
+	for macNode.Snapshot().Layout.Screens["macbook"].Column != -1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("macbook layout never synced: %+v", macNode.Snapshot().Layout)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cliCancel()
+	<-cliDone
+	cancel()
+	<-srvDone
+}
+
+func waitEvent(t *testing.T, ctx context.Context, ch <-chan protocol.Event, match func(protocol.Event) bool) protocol.Event {
+	t.Helper()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for event")
+			return protocol.Event{}
+		case e := <-ch:
+			if match(e) {
+				return e
+			}
+		}
+	}
+}

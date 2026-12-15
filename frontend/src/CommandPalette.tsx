@@ -1,24 +1,37 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, CornerDownLeft, Link2, Search, X, type LucideIcon } from "lucide-react";
+import { CornerDownLeft, Search, X, type LucideIcon } from "lucide-react";
 
 export type Command = {
   id: string;
+  section?: string;
   title: string;
   hint: string;
   keywords: string;
   icon: LucideIcon;
-  tone?: "mint" | "violet" | "amber";
+  tone?: "green" | "accent" | "amber" | "neutral";
+  active?: boolean;
   keys?: string[];
+  preview?: React.ReactNode;
   run: () => void;
   searchOnly?: boolean;
 };
 
 export function Keys({ items }: { items: string[] }) {
-  return <span className="keys">{items.map((key) => <kbd key={key}>{key}</kbd>)}</span>;
+  return <span className="keys">{items.map((key, idx) => <kbd key={`${key}-${idx}`}>{key}</kbd>)}</span>;
 }
 
-export function Brand() {
-  return <div className="brand"><span className="brand-mark"><Link2 size={16} strokeWidth={2.4} /></span><strong>Deskflow <span>Go</span></strong></div>;
+export function Brand({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={`brand ${compact ? "brand-compact" : ""}`}>
+      <span className="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width={compact ? 11 : 13} height={compact ? 11 : 13} fill="none">
+          <path d="M2.5 5.25A1.75 1.75 0 0 1 4.25 3.5h3A1.75 1.75 0 0 1 9 5.25v5.5a1.75 1.75 0 0 1-1.75 1.75h-3A1.75 1.75 0 0 1 2.5 10.75v-5.5Z" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M9.5 5.5h2.25A1.75 1.75 0 0 1 13.5 7.25v3.5a1.75 1.75 0 0 1-1.75 1.75H9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </span>
+      <strong>Deskflow Go</strong>
+    </div>
+  );
 }
 
 export function CommandPalette({ commands, status, shortcut, onDismiss }: {
@@ -33,9 +46,10 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
   const results = useRef<HTMLDivElement>(null);
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = words.length ? commands.filter((entry) =>
-    words.every((word) => `${entry.title} ${entry.hint} ${entry.keywords}`.toLocaleLowerCase().includes(word))
+    words.every((word) => `${entry.section ?? ""} ${entry.title} ${entry.hint} ${entry.keywords}`.toLocaleLowerCase().includes(word))
   ) : commands.filter((entry) => !entry.searchOnly);
-  const selected = Math.min(cursor, shown.length - 1);
+  const selected = shown.length ? Math.min(cursor, shown.length - 1) : -1;
+  const activeCommand = selected >= 0 ? shown[selected] : undefined;
 
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => {
@@ -58,40 +72,121 @@ export function CommandPalette({ commands, status, shortcut, onDismiss }: {
     }
   }
 
+  let lastSection: string | undefined;
+
   return (
     <div className="palette">
-      <header className="palette-header draggable">
-        <Brand />
-        <div className="palette-header-actions">{status}<button className="icon-button close-panel" aria-label="隐藏面板" title="隐藏面板 (Esc)" onClick={onDismiss}><X size={16} /></button></div>
-      </header>
-      <div className="search-bar">
-        <Search size={22} strokeWidth={1.8} />
-        <input ref={input} data-command-search role="combobox" aria-expanded="true" aria-label="搜索命令"
-          aria-autocomplete="list" aria-controls="commands" aria-activedescendant={selected >= 0 ? `command-${shown[selected].id}` : undefined}
-          value={query} placeholder="搜索命令…" spellCheck={false} onKeyDown={onKeys}
-          onChange={(event) => { setQuery(event.target.value); setCursor(0); }} />
-        {query && <button className="icon-button" aria-label="清除搜索" onClick={() => { setQuery(""); setCursor(0); input.current?.focus(); }}><X size={16} /></button>}
-      </div>
-      <div className="results-title">{words.length ? `搜索结果 · ${shown.length}` : "常用操作"}</div>
-      <div className="results" ref={results} id="commands" role="listbox" aria-label="命令">
-        {shown.map((entry, index) => {
-          const Icon = entry.icon;
-          return (
-            <button key={entry.id} id={`command-${entry.id}`} role="option" aria-selected={index === selected} tabIndex={-1}
-              type="button" className="command-row" onMouseEnter={() => setCursor(index)} onMouseDown={(event) => event.preventDefault()} onClick={entry.run}>
-              <span className={`command-icon ${entry.tone || ""}`}><Icon size={16} strokeWidth={2} /></span>
-              <span className="command-title">{entry.title}</span>
-              <span className="command-hint">{entry.hint}</span>
-              {entry.keys && <Keys items={entry.keys} />}
+      <header className="search-bar draggable">
+        <Search size={17} strokeWidth={1.9} className="search-icon" />
+        <input
+          ref={input}
+          data-command-search
+          role="combobox"
+          aria-expanded="true"
+          aria-label="搜索命令或路由预设"
+          aria-autocomplete="list"
+          aria-controls="commands"
+          aria-activedescendant={activeCommand ? `command-${activeCommand.id}` : undefined}
+          value={query}
+          placeholder="搜索命令、外设路由或场景预设…"
+          spellCheck={false}
+          onKeyDown={onKeys}
+          onChange={(event) => { setQuery(event.target.value); setCursor(0); }}
+        />
+        <div className="search-accessories">
+          {query && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="清除搜索"
+              onClick={() => { setQuery(""); setCursor(0); input.current?.focus(); }}
+            >
+              <X size={14} />
             </button>
-          );
-        })}
-        {!shown.length && <div className="no-commands">没有匹配的命令</div>}
+          )}
+          {status}
+          <button
+            type="button"
+            className="icon-button close-panel"
+            aria-label="隐藏面板"
+            title="隐藏面板 (Esc)"
+            onClick={onDismiss}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </header>
+
+      <div className={`palette-body ${activeCommand?.preview ? "with-preview" : ""}`}>
+        <div className="results" ref={results} id="commands" role="listbox" aria-label="命令">
+          {words.length > 0 && shown.length > 0 && (
+            <div className="results-section">搜索结果 · {shown.length}</div>
+          )}
+          {shown.map((entry, index) => {
+            const Icon = entry.icon;
+            const showSection = !words.length && entry.section && entry.section !== lastSection;
+            if (showSection) lastSection = entry.section;
+            return (
+              <div key={entry.id} className="command-group-item">
+                {showSection && <div className="results-section">{entry.section}</div>}
+                <button
+                  id={`command-${entry.id}`}
+                  role="option"
+                  aria-selected={index === selected}
+                  tabIndex={-1}
+                  type="button"
+                  className="command-row"
+                  onMouseEnter={() => setCursor(index)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={entry.run}
+                >
+                  <span className={`command-icon ${entry.tone || "neutral"}`}>
+                    <Icon size={14} strokeWidth={2} />
+                  </span>
+                  <span className="command-main">
+                    <span className="command-title">{entry.title}</span>
+                    <span className="command-hint">{entry.hint}</span>
+                  </span>
+                  {entry.active && <span className="active-tag">生效中</span>}
+                  {entry.keys && <Keys items={entry.keys} />}
+                </button>
+              </div>
+            );
+          })}
+          {!shown.length && <div className="no-commands">没有匹配的命令</div>}
+        </div>
+        {activeCommand?.preview && (
+          <aside className="palette-preview" aria-label="指令预览">
+            {activeCommand.preview}
+          </aside>
+        )}
       </div>
-      <footer className="palette-footer">
-        <span className="summon-shortcut">{shortcut ? <><Keys items={["Ctrl", "Alt", "Space"]} /> 唤起面板</> : "从系统托盘或任务栏打开"}</span>
-        <div className="footer-keys"><span className="keys"><kbd><ArrowUp size={11} /></kbd><kbd><ArrowDown size={11} /></kbd></span><span>选择</span>
-          <span className="keys"><kbd><CornerDownLeft size={12} /></kbd></span><span>执行</span><Keys items={["Esc"]} /><span>隐藏</span></div>
+
+      <footer className="palette-footer draggable">
+        <div className="footer-left">
+          <Brand compact />
+          {shortcut && (
+            <>
+              <span className="footer-sep" />
+              <span className="summon-shortcut"><Keys items={["Ctrl", "Alt", "Space"]} /> 唤起</span>
+            </>
+          )}
+        </div>
+        <div className="footer-actions">
+          {activeCommand && (
+            <>
+              <span className="footer-action primary">
+                <span>{activeCommand.title}</span>
+                <span className="keys"><kbd><CornerDownLeft size={11} /></kbd></span>
+              </span>
+              <span className="footer-sep" />
+            </>
+          )}
+          <span className="footer-action">
+            <span>隐藏</span>
+            <Keys items={["Esc"]} />
+          </span>
+        </div>
       </footer>
     </div>
   );

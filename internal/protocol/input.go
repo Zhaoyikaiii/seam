@@ -54,6 +54,9 @@ type Event struct {
 	// Held is set by the capture backend when an input on the local desktop
 	// must be released there before focus can move to a peer.
 	Held bool
+	// Local is set by the capture backend when an event is observed while the
+	// channel is not actively captured (e.g. for global hotkey inspection).
+	Local bool
 }
 
 func AppendEvent(dst []byte, e Event, minor uint16) []byte {

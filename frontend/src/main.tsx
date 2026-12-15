@@ -1,29 +1,50 @@
 import { useEffect, useEffectEvent, useId, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleAlert, CircleCheck, Clipboard, Copy,
-  Grip, Laptop, LayoutGrid, ListChecks, LogOut, Monitor, MonitorUp, Plus, Radio, Save,
-  Settings2, ShieldCheck, Square, Trash2, Wifi, X,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CircleAlert, CircleCheck, Clipboard,
+  Command as CommandIcon, Keyboard, Laptop, LayoutGrid, Link2, ListChecks, LogOut,
+  Monitor, MousePointer2, Pencil, Plus, Radar, RefreshCw, Save,
+  Sliders, Sparkles, Trash2, Unplug, Volume2, X,
 } from "lucide-react";
-import "@fontsource-variable/manrope";
 import "./styles.css";
-import { Controller, Panel, events, type Cell, type Config, type Layout, type Status, type Workspace } from "./generated";
+import {
+  Controller, Panel, events,
+  type Cell, type Config, type KeyBinding, type Keymap, type Layout, type LayoutPreset, type Preset, type RoutingState, type Status, type Workspace,
+} from "./generated";
 import { Board } from "./Board";
 import { Brand, CommandPalette, Keys, type Command } from "./CommandPalette";
+import { DevicesView } from "./DevicesView";
+import { KeymapEditor, describeBindingAction, formatBindingKeys } from "./KeymapEditor";
+import { MiniLayoutPreview, describeRelativeDirection } from "./LayoutPreview";
+import { RoutingMatrix, formatRouteTarget } from "./RoutingMatrix";
 import { addCell, availableCell, directions, moveScreen, validateLayout, validateName } from "./layout";
 
-type Tab = "commands" | "layout" | "connection" | "activity";
+type Tab = "commands" | "routing" | "keymap" | "layout" | "connection" | "activity";
 const tabs = [
+  { id: "routing", title: "路由与配置", icon: Sliders },
+  { id: "keymap", title: "快捷键", icon: CommandIcon },
   { id: "layout", title: "屏幕布局", icon: LayoutGrid },
-  { id: "connection", title: "连接设置", icon: Settings2 },
-  { id: "activity", title: "活动日志", icon: ListChecks },
+  { id: "connection", title: "附近设备", icon: Radar },
+  { id: "activity", title: "日志", icon: ListChecks },
 ] as const;
-const stateLabels: Record<string, string> = {
-  idle: "尚未启动", listening: "正在共享", connecting: "正在连接",
-  connected: "已连接", retrying: "等待重连", stopping: "正在停止",
-};
+
 const moveIcons = [ArrowRight, ArrowLeft, ArrowUp, ArrowDown];
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+function bindingIcon(action: string) {
+  switch (action) {
+    case "apply_preset": return Sparkles;
+    case "apply_layout": return LayoutGrid;
+    case "set_pointer":
+    case "cycle_pointer": return MousePointer2;
+    case "set_keyboard":
+    case "cycle_keyboard": return Keyboard;
+    case "set_audio":
+    case "cycle_audio":
+    case "toggle_audio": return Volume2;
+    default: return CommandIcon;
+  }
+}
 
 function App() {
   const [workspace, setWorkspace] = useState<Workspace>();
@@ -34,11 +55,12 @@ function App() {
   const [visible, setVisible] = useState(true);
   const [shortcut, setShortcut] = useState(false);
   const [selected, select] = useState("");
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [loadError, setLoadError] = useState("");
   const [adding, setAdding] = useState<Cell>();
   const [removing, setRemoving] = useState<string>();
+  const [presetModal, setPresetModal] = useState<{ mode: "create" | "rename"; preset?: Preset } | null>(null);
+  const [layoutPresetModal, setLayoutPresetModal] = useState<{ mode: "create" | "rename"; preset?: LayoutPreset } | null>(null);
 
   useEffect(() => {
     let open = true;
@@ -48,6 +70,9 @@ function App() {
       setOpened((count) => count + 1);
       setAdding(undefined);
       setRemoving(undefined);
+      setPresetModal(null);
+      setLayoutPresetModal(null);
+      void Controller.refreshDiscovery().catch(() => {});
     });
     const offHidden = events.panelHidden.on(() => setVisible(false));
     Panel.shortcutAvailable().then((enabled) => { if (open) setShortcut(enabled); }).catch(() => {});
@@ -73,15 +98,12 @@ function App() {
       } catch (error) {
         if (open) setMessage({ text: errorText(error), error: true });
       } finally {
-        if (open) timer = window.setTimeout(poll, 850);
+        if (open) timer = window.setTimeout(poll, 450);
       }
     }
     void poll();
     return () => { open = false; window.clearTimeout(timer); };
   }, [visible, ready]);
-
-  const expanded = tab !== "commands";
-  useEffect(() => { void Panel.setExpanded(expanded).catch(() => {}); }, [expanded]);
 
   const handleCommandKey = useEffectEvent(hotkeys);
   useEffect(() => {
@@ -92,7 +114,7 @@ function App() {
 
   useEffect(() => {
     if (!message || message.error) return;
-    const timer = setTimeout(() => setMessage(undefined), 3200);
+    const timer = setTimeout(() => setMessage(undefined), 2800);
     return () => clearTimeout(timer);
   }, [message]);
 
@@ -101,35 +123,68 @@ function App() {
   }
 
   const layout = draft.layout;
-  const host = draft.mode === "host";
-  const running = status.phase !== "idle";
-  const locked = running || busy;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(workspace.config);
+  const localName = status.localName || layout.primary;
+  const routing = status.routing?.pointer ? status.routing : draft.routing;
+  const presets = draft.presets ?? [];
+  const layoutPresets = draft.layoutPresets ?? [];
+  const activeLayoutId = status.activeLayoutId || draft.activeLayoutId || "";
+  const keymap: Keymap = draft.keymap ?? { leader: "Ctrl+Alt+L", timeoutMs: 1500, bindings: [] };
+  const dirty = JSON.stringify({ ...draft, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, trustedPeers: null }) !==
+    JSON.stringify({ ...workspace.config, routing: null, presets: null, layoutPresets: null, activeLayoutId: null, keymap: null, trustedPeers: null });
+
   const focused = Object.hasOwn(layout.screens, selected) ? selected : layout.primary;
-  const connections = Object.keys(status.peers).length;
-  const secureReady = Boolean(host ? draft.trustedClients.trim() : draft.trustedServer.trim() && draft.server.trim());
+  const connections = Object.keys(status.peers ?? {}).length;
+  const discovered = status.discovered ?? [];
+  const pending = status.pending ?? [];
+  const outgoing = status.outgoing ?? null;
+
+  const deviceNames = new Set<string>([
+    localName,
+    ...Object.keys(layout.screens),
+    ...Object.keys(status.peers ?? {}),
+    ...discovered.map((d) => d.name),
+  ]);
+  const devices = Array.from(deviceNames).map((name) => {
+    const isLocal = name === localName;
+    const peer = status.peers?.[name];
+    const disc = discovered.find((d) => d.name === name);
+    return {
+      name,
+      local: isLocal,
+      online: isLocal || Boolean(peer),
+      os: isLocal ? status.localOs : peer?.os ?? disc?.os ?? "",
+    };
+  });
 
   function edit(changes: Partial<Config>) {
-    if (locked) return;
     setDraft((current) => current && { ...current, ...changes });
     setMessage(undefined);
   }
 
   function notify(text: string, error = false) { setMessage({ text, error }); }
+  function navigate(next: Tab) { setTab(next); }
 
-  function changeMode(mode: "host" | "client") {
-    edit({ mode });
-    setTab(mode === "host" ? "layout" : "connection");
-  }
-
-  function navigate(next: Tab) {
-    if (next === "layout" && !host && locked) return;
-    if (next === "layout" && !host) changeMode("host");
-    else setTab(next);
+  function cycleTab(delta: number) {
+    const idx = tabs.findIndex((entry) => entry.id === tab);
+    if (idx < 0) return;
+    const next = tabs[(idx + delta + tabs.length) % tabs.length];
+    navigate(next.id);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
   }
 
   function hotkeys(event: KeyboardEvent) {
     if (!status || !draft || event.isComposing || (event.target instanceof Element && event.target.closest("dialog"))) return;
+    if (event.key === "Tab" && tab !== "commands" && !event.altKey) {
+      const inEditable = event.target instanceof HTMLElement &&
+        (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA" || event.target.tagName === "SELECT" || event.target.isContentEditable);
+      if (!inEditable || event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        cycleTab(event.shiftKey ? -1 : 1);
+        return;
+      }
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       if (tab !== "commands") setTab("commands");
@@ -142,56 +197,289 @@ function App() {
       event.preventDefault();
       if (tab === "commands") document.querySelector<HTMLInputElement>("[data-command-search]")?.select();
       else setTab("commands");
-    } else if (key === "enter") {
-      event.preventDefault();
-      if (status?.phase !== "stopping") void runAction(running ? "stop" : "start");
     } else if (key === "s") {
       event.preventDefault();
-      if (!locked && dirty) void runAction("save");
-    } else if (key === "1" || key === "2" || key === "3") {
-      event.preventDefault();
-      navigate(tabs[Number(key) - 1].id);
+      if (dirty) void saveConfig();
+    } else if (key >= "1" && key <= "5") {
+      const targetTab = tabs[Number(key) - 1];
+      if (targetTab) {
+        event.preventDefault();
+        navigate(targetTab.id);
+      }
     }
   }
 
-  async function runAction(action: "save" | "start" | "stop") {
-    if (busy || !draft) return;
-    if (action === "start" && !secureReady) {
-      setTab("connection");
-      notify(host ? "添加受信任客户端的证书指纹后即可开始共享。" : "请先填写主机地址和证书指纹。", true);
-      return;
-    }
-    setBusy(true);
-    setMessage(undefined);
+  async function syncWorkspace() {
+    const data = await Controller.workspace();
+    setWorkspace(data);
+    setDraft(data.config);
+    setStatus(data.status);
+  }
+
+  async function saveConfig() {
+    if (!draft) return;
     try {
-      if (action === "stop") {
-        await Controller.stop();
-      } else if (action === "save") {
-        await Controller.save(draft);
-        const data = await Controller.workspace();
-        setWorkspace(data);
-        setDraft(data.config);
-        notify("设置已保存");
-      } else {
-        await Controller.start(draft);
-        const data = await Controller.workspace();
-        setWorkspace(data);
-        setDraft(data.config);
-      }
-      setStatus(await Controller.status());
+      await Controller.save({ ...draft, routing, presets, keymap });
+      await syncWorkspace();
+      notify("配置已保存");
     } catch (error) {
       notify(errorText(error), true);
-    } finally {
-      setBusy(false);
     }
   }
 
-  function updateLayout(next: Layout) {
-    edit({ layout: next });
+  async function toggleClipboard() {
+    if (!draft) return;
+    const next = { ...draft, clipboard: !draft.clipboard, routing, presets, keymap };
+    setDraft(next);
+    try {
+      await Controller.save(next);
+      await syncWorkspace();
+      notify(next.clipboard ? "已开启剪贴板共享" : "已关闭剪贴板共享");
+    } catch (error) {
+      notify(errorText(error), true);
+    }
   }
 
+  async function connectPeer(address: string, fingerprint: string, name: string) {
+    try {
+      await Controller.connectPeer(address, fingerprint, name);
+      setStatus(await Controller.status());
+      notify(`已向 ${name || address} 发送互联请求`);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function acceptPair(id: string) {
+    try {
+      await Controller.acceptPair(id);
+      await syncWorkspace();
+      notify("已接受并建立加密互联");
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function rejectPair(id: string) {
+    try {
+      await Controller.rejectPair(id);
+      setStatus(await Controller.status());
+      notify("已拒绝连接请求");
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function forgetTrusted(fp: string) {
+    try {
+      await Controller.forgetTrusted(fp);
+      await syncWorkspace();
+      notify("已移除信任记录");
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function updateRouting(next: RoutingState) {
+    try {
+      const applied = await Controller.setRouting(next);
+      setStatus((cur) => cur && { ...cur, routing: applied });
+      setDraft((cur) => cur && { ...cur, routing: applied });
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function applyPreset(id: string) {
+    try {
+      const applied = await Controller.applyPreset(id);
+      setStatus((cur) => cur && { ...cur, routing: applied });
+      setDraft((cur) => cur && { ...cur, routing: applied });
+      const label = presets.find((p) => p.id === id)?.name;
+      if (label) notify(`已切换到「${label}」`);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function runBinding(id: string) {
+    try {
+      const applied = await Controller.runBinding(id);
+      const b = keymap.bindings.find((item) => item.id === id);
+      if (b?.action === "apply_layout") {
+        await syncWorkspace();
+      } else {
+        setStatus((cur) => cur && { ...cur, routing: applied });
+        setDraft((cur) => cur && { ...cur, routing: applied });
+      }
+      if (b) notify(`已执行 · ${b.label || describeBindingAction(b, presets, localName, layoutPresets)}`);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function applyLayoutPreset(id: string) {
+    try {
+      const nextLayout = await Controller.applyLayoutPreset(id);
+      setDraft((cur) => cur && { ...cur, layout: nextLayout, activeLayoutId: id });
+      setWorkspace((cur) => cur && { ...cur, config: { ...cur.config, layout: nextLayout, activeLayoutId: id } });
+      setStatus((cur) => cur && { ...cur, layout: nextLayout, activeLayoutId: id });
+      const lp = layoutPresets.find((item) => item.id === id);
+      if (lp) notify(`已切换屏幕位置 · ${lp.name}`);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function persistLayoutPresets(nextList: LayoutPreset[], activateId?: string) {
+    await Controller.saveLayoutPresets(nextList);
+    setDraft((cur) => cur && { ...cur, layoutPresets: nextList });
+    setWorkspace((cur) => cur && { ...cur, config: { ...cur.config, layoutPresets: nextList } });
+    if (activateId) {
+      await applyLayoutPreset(activateId);
+    }
+  }
+
+  async function saveLayoutPresetModal(name: string): Promise<string> {
+    const trimmed = name.trim();
+    if (!trimmed) return "请输入位置方案名称";
+    try {
+      if (layoutPresetModal?.mode === "rename" && layoutPresetModal.preset) {
+        const next = layoutPresets.map((lp) => (lp.id === layoutPresetModal.preset!.id ? { ...lp, name: trimmed } : lp));
+        await persistLayoutPresets(next);
+        setLayoutPresetModal(null);
+        notify(`已重命名为「${trimmed}」`);
+        return "";
+      }
+      const id = `layout-${Date.now()}`;
+      const created: LayoutPreset = {
+        id,
+        name: trimmed,
+        layout: { primary: layout.primary, screens: { ...layout.screens } },
+      };
+      await persistLayoutPresets([...layoutPresets, created], id);
+      setLayoutPresetModal(null);
+      notify(`已保存常用位置「${trimmed}」`);
+      return "";
+    } catch (error) {
+      return errorText(error);
+    }
+  }
+
+  async function overwriteLayoutPreset(id: string) {
+    const target = layoutPresets.find((lp) => lp.id === id);
+    if (!target) return;
+    try {
+      const next = layoutPresets.map((lp) =>
+        lp.id === id ? { ...lp, layout: { primary: layout.primary, screens: { ...layout.screens } } } : lp
+      );
+      await persistLayoutPresets(next, id);
+      notify(`已用当前屏幕排列更新「${target.name}」`);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function deleteLayoutPreset(id: string) {
+    if (layoutPresets.length <= 1) return notify("至少保留一个常用位置方案", true);
+    try {
+      await persistLayoutPresets(layoutPresets.filter((lp) => lp.id !== id));
+      notify("已删除位置方案");
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function saveKeymap(next: Keymap) {
+    try {
+      const saved = await Controller.saveKeymap(next);
+      setDraft((cur) => cur && { ...cur, keymap: saved });
+      setWorkspace((cur) => cur && { ...cur, config: { ...cur.config, keymap: saved } });
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function resetKeymap() {
+    try {
+      const saved = await Controller.resetKeymap();
+      setDraft((cur) => cur && { ...cur, keymap: saved });
+      setWorkspace((cur) => cur && { ...cur, config: { ...cur.config, keymap: saved } });
+      notify("已恢复精简默认指令");
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function persistPresets(nextPresets: Preset[], activePresetId?: string) {
+    await Controller.savePresets(nextPresets);
+    setDraft((cur) => cur && { ...cur, presets: nextPresets });
+    setWorkspace((cur) => cur && { ...cur, config: { ...cur.config, presets: nextPresets } });
+    if (activePresetId) {
+      const applied = await Controller.setRouting({ ...routing, presetId: activePresetId, revision: routing.revision + 1 });
+      setStatus((cur) => cur && { ...cur, routing: applied });
+      setDraft((cur) => cur && { ...cur, routing: applied });
+    }
+  }
+
+  async function savePresetModal(name: string): Promise<string> {
+    const trimmed = name.trim();
+    if (!trimmed) return "请输入配置名称";
+    try {
+      if (presetModal?.mode === "rename" && presetModal.preset) {
+        const next = presets.map((p) => (p.id === presetModal.preset!.id ? { ...p, name: trimmed } : p));
+        await persistPresets(next);
+        setPresetModal(null);
+        notify(`已重命名为「${trimmed}」`);
+        return "";
+      }
+      const id = `profile-${Date.now()}`;
+      const created: Preset = {
+        id,
+        name: trimmed,
+        shortcut: "",
+        pointer: routing.pointer,
+        keyboard: routing.keyboard,
+        audio: routing.audio,
+      };
+      await persistPresets([...presets, created], id);
+      setPresetModal(null);
+      notify(`已保存新配置「${trimmed}」`);
+      return "";
+    } catch (error) {
+      return errorText(error);
+    }
+  }
+
+  async function overwritePreset(id: string) {
+    const target = presets.find((p) => p.id === id);
+    if (!target) return;
+    try {
+      const next = presets.map((p) =>
+        p.id === id
+          ? { ...p, pointer: routing.pointer, keyboard: routing.keyboard, audio: routing.audio }
+          : p
+      );
+      await persistPresets(next, id);
+      notify(`已用当前路由更新「${target.name}」`);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function deletePreset(id: string) {
+    if (presets.length <= 1) return notify("至少保留一个配置方案", true);
+    try {
+      await persistPresets(presets.filter((p) => p.id !== id));
+      notify("已删除配置方案");
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  function updateLayout(next: Layout) { edit({ layout: next }); }
+
   function move(name: string, to: Cell) {
-    if (locked) return;
     try { updateLayout(moveScreen(layout, name, to)); }
     catch (error) { notify(errorText(error), true); }
   }
@@ -240,168 +528,654 @@ function App() {
     catch (error) { notify(errorText(error), true); }
   }
 
-  const title = tabs.find((entry) => entry.id === tab)?.title;
-  const actionTitle = running ? (host ? "停止共享" : "断开连接") : host ? "启动共享" : "连接主机";
-  const phase = status.phase;
-  const summary = <span className={`status-pill ${["listening", "connected"].includes(phase) ? "success" : running ? "pending" : ""}`}><i /> {stateLabels[phase] ?? phase}</span>;
-  const commands: Command[] = [
+  const summary = (
+    <span className={`status-pill ${connections > 0 ? "success" : outgoing ? "pending" : ""}`}>
+      <i />
+      {connections > 0 ? `${connections} 台已互联` : outgoing ? "等待接受" : discovered.length > 0 ? `发现 ${discovered.length} 台` : "局域网待命"}
+    </span>
+  );
+
+  // Nearby LAN devices appear directly in the Command Palette for 1-keystroke invite!
+  const nearbyCommands: Command[] = discovered
+    .filter((d) => !d.connected)
+    .map((dev) => ({
+      id: `nearby-${dev.fingerprint}`,
+      section: "局域网附近设备",
+      title: dev.trusted ? `重连 ${dev.name}` : `邀请 ${dev.name} 互联`,
+      hint: `${dev.os === "darwin" ? "macOS" : dev.os === "windows" ? "Windows" : dev.os} · ${dev.address} · 验证码 ${dev.code}`,
+      keywords: `connect pair nearby device 发现 连接 邀请 ${dev.name} ${dev.os} ${dev.address}`,
+      icon: Link2,
+      tone: "green",
+      run: () => void connectPeer(dev.address, dev.fingerprint, dev.name),
+    }));
+
+  const toCommand = (b: KeyBinding, section: string, searchOnly = false): Command => {
+    const isActivePreset = b.action === "apply_preset" && routing.presetId === b.target;
+    const isActiveLayout = b.action === "apply_layout" && activeLayoutId === b.target;
+    const isActivePointer = b.action === "set_pointer" &&
+      (routing.pointer.source || "any") === (b.source || "any") &&
+      (routing.pointer.target || "edge") === (b.target || "edge");
+    const isActiveAudio = b.action === "set_audio" && (
+      (b.target === "off" && !routing.audio.enabled) ||
+      (routing.audio.enabled && routing.audio.target === b.target)
+    );
+    const active = isActivePreset || isActiveLayout || isActivePointer || isActiveAudio;
+    const keys = formatBindingKeys(b, keymap.leader);
+    const matchedLayout = b.action === "apply_layout" ? layoutPresets.find((lp) => lp.id === b.target) : undefined;
+    return {
+      id: `binding-${b.id}`,
+      section,
+      title: b.label || describeBindingAction(b, presets, localName, layoutPresets),
+      hint: describeBindingAction(b, presets, localName, layoutPresets),
+      keywords: `binding shortcut leader 快捷 指令 ${b.label} ${b.sequence} ${b.action} ${b.target} ${b.source}`,
+      icon: bindingIcon(b.action),
+      tone: active ? "accent" : b.action.includes("audio") && routing.audio.enabled ? "green" : "neutral",
+      active,
+      keys: keys.length > 0 ? keys : undefined,
+      preview: matchedLayout ? (
+        <MiniLayoutPreview
+          title={matchedLayout.name}
+          layout={matchedLayout.layout}
+          localName={localName}
+          peers={status.peers ?? {}}
+          active={isActiveLayout}
+        />
+      ) : undefined,
+      searchOnly,
+      run: () => void runBinding(b.id),
+    };
+  };
+
+  const pinnedCommands = keymap.bindings.filter((b) => b.pinned).map((b) => toCommand(b, "快捷切换", false));
+  const extraBindingCommands = keymap.bindings.filter((b) => !b.pinned).map((b) => toCommand(b, "其他指令", true));
+
+  // Saved relative screen layout presets with live visual preview right in the Command Palette!
+  const pinnedLayoutIds = new Set(
+    keymap.bindings.filter((b) => b.pinned && b.action === "apply_layout").map((b) => b.target)
+  );
+  const layoutCommands: Command[] = layoutPresets
+    .filter((lp) => !pinnedLayoutIds.has(lp.id))
+    .map((lp) => {
+      const origin = lp.layout.screens[lp.layout.primary] ?? { column: 0, row: 0 };
+      const summaryDirs = Object.entries(lp.layout.screens)
+        .filter(([name]) => name !== lp.layout.primary)
+        .map(([name, c]) => `${name} 在${describeRelativeDirection(c.column - origin.column, c.row - origin.row)}`)
+        .join(" · ");
+      const bound = keymap.bindings.find((b) => b.action === "apply_layout" && b.target === lp.id);
+      const keys = bound ? formatBindingKeys(bound, keymap.leader) : [];
+      const isActive = activeLayoutId === lp.id;
+      return {
+        id: `layout-preset-${lp.id}`,
+        section: "屏幕相对位置（悬停/选中预览）",
+        title: lp.name,
+        hint: summaryDirs || "切换屏幕相对排列",
+        keywords: `layout position screen 屏幕 相对 位置 布局 排列 左右 上下 ${lp.name} ${summaryDirs}`,
+        icon: LayoutGrid,
+        tone: isActive ? "accent" : "neutral",
+        active: isActive,
+        keys: keys.length > 0 ? keys : undefined,
+        preview: (
+          <MiniLayoutPreview
+            title={lp.name}
+            layout={lp.layout}
+            localName={localName}
+            peers={status.peers ?? {}}
+            active={isActive}
+          />
+        ),
+        run: () => void applyLayoutPreset(lp.id),
+      };
+    });
+
+  const pinnedPresetIds = new Set(
+    keymap.bindings.filter((b) => b.pinned && b.action === "apply_preset").map((b) => b.target)
+  );
+  const presetCommands: Command[] = presets
+    .filter((p) => !pinnedPresetIds.has(p.id))
+    .map((preset) => {
+      const bound = keymap.bindings.find((b) => b.action === "apply_preset" && b.target === preset.id);
+      const keys = bound ? formatBindingKeys(bound, keymap.leader) : [];
+      return {
+        id: `preset-${preset.id}`,
+        section: "配置方案",
+        title: preset.name,
+        hint: `${formatRouteTarget(preset.pointer.source, localName)} 指针 · ${preset.audio.enabled ? `声音 → ${formatRouteTarget(preset.audio.target, localName)}` : "声音各自播放"}`,
+        keywords: `preset profile 配置 方案 预设 ${preset.name}`,
+        icon: Sparkles,
+        tone: routing.presetId === preset.id ? "accent" : "neutral",
+        active: routing.presetId === preset.id,
+        keys: keys.length > 0 ? keys : undefined,
+        searchOnly: true,
+        run: () => void applyPreset(preset.id),
+      };
+    });
+
+  const workspaceCommands: Command[] = [
     {
-      id: "toggle", title: phase === "stopping" ? "正在停止" : actionTitle,
-      hint: host ? (running ? `${connections} 台设备在线` : "本机作为主机") : "客户端模式",
-      keywords: "start stop share host client connect disconnect 停止 连接 断开 共享", icon: running ? Square : Radio,
-      tone: "mint", keys: ["Ctrl", "↵"], run: () => { if (phase !== "stopping") void runAction(running ? "stop" : "start"); },
+      id: "connection",
+      section: "工作区",
+      title: "附近设备与配对",
+      hint: connections > 0 ? `${connections} 台设备已互联` : discovered.length > 0 ? `已发现 ${discovered.length} 台局域网设备` : "自动搜索局域网设备，发起后对端确认即连",
+      keywords: "nearby pair connect discover lan 附近 设备 发现 配对 连接",
+      icon: Radar,
+      tone: connections > 0 ? "green" : "neutral",
+      keys: ["Ctrl", "4"],
+      run: () => { void Controller.refreshDiscovery().catch(() => {}); navigate("connection"); },
     },
-    { id: "layout", title: "屏幕布局", hint: "拖拽屏幕和调整方向", keywords: "layout screen monitor arrange 设备 移动", icon: LayoutGrid,
-      tone: "violet", keys: ["Ctrl", "1"], run: () => navigate("layout") },
-    { id: "connection", title: "连接设置", hint: "角色、地址和配对", keywords: "settings pair fingerprint client host 证书 指纹 主机 客户端", icon: Settings2,
-      keys: ["Ctrl", "2"], run: () => navigate("connection") },
-    { id: "activity", title: "活动日志", hint: "连接与断开记录", keywords: "activity log error 错误 状态 诊断", icon: ListChecks,
-      tone: "amber", keys: ["Ctrl", "3"], run: () => navigate("activity") },
-    { id: "quit", title: "退出 Deskflow Go", hint: "结束共享并关闭托盘", keywords: "quit exit 关闭", icon: LogOut,
-      searchOnly: true, run: () => void Panel.quit() },
+    {
+      id: "routing",
+      section: "工作区",
+      title: "路由与配置",
+      hint: "切换指针来源、声音汇聚与配置方案",
+      keywords: "routing matrix profile preset 路由 矩阵 配置 预设 设置 settings",
+      icon: Sliders,
+      tone: "neutral",
+      keys: ["Ctrl", "1"],
+      run: () => navigate("routing"),
+    },
+    {
+      id: "keymap",
+      section: "工作区",
+      title: "Leader 键与指令",
+      hint: `Leader: ${keymap.leader || "未设置"} · 自定义快捷键与排序`,
+      keywords: "leader keymap hotkey shortcut 快捷键 前导键 组合键 指令",
+      icon: CommandIcon,
+      tone: "neutral",
+      keys: ["Ctrl", "2"],
+      run: () => navigate("keymap"),
+    },
+    {
+      id: "layout",
+      section: "工作区",
+      title: "屏幕布局",
+      hint: "边缘跨屏相邻位置",
+      keywords: "layout screen monitor 屏幕 布局",
+      icon: LayoutGrid,
+      tone: "neutral",
+      keys: ["Ctrl", "3"],
+      searchOnly: true,
+      run: () => navigate("layout"),
+    },
+    {
+      id: "activity",
+      section: "工作区",
+      title: "活动日志",
+      hint: "连接、路由与音频状态记录",
+      keywords: "activity log error 日志 状态",
+      icon: ListChecks,
+      tone: "neutral",
+      keys: ["Ctrl", "5"],
+      searchOnly: true,
+      run: () => navigate("activity"),
+    },
+    {
+      id: "disconnect-all",
+      section: "工作区",
+      title: "断开所有设备",
+      hint: "断开当前互联（仍保持局域网可被发现）",
+      keywords: "disconnect stop 断开 停止",
+      icon: Unplug,
+      tone: "accent",
+      searchOnly: connections === 0,
+      run: () => { void Controller.disconnectAll(); notify("已断开所有设备"); },
+    },
+    {
+      id: "quit",
+      section: "工作区",
+      title: "退出 Deskflow Go",
+      hint: "结束后台发现并关闭托盘",
+      keywords: "quit exit 退出 关闭",
+      icon: LogOut,
+      tone: "accent",
+      searchOnly: true,
+      run: () => void Panel.quit(),
+    },
   ];
-  if (!host && locked) commands.splice(1, 1);
-  if (dirty && !locked) {
-    commands.splice(commands.length - 1, 0, { id: "save", title: "保存更改", hint: "保留当前设置", keywords: "save 保存",
-      icon: Save, keys: ["Ctrl", "S"], run: () => void runAction("save") });
-  }
+
+  const commands: Command[] = [
+    ...nearbyCommands,
+    ...pinnedCommands,
+    ...layoutCommands,
+    ...presetCommands,
+    ...extraBindingCommands,
+    ...workspaceCommands,
+  ];
 
   return (
     <div className="app-shell">
-      {tab === "commands" ? <CommandPalette key={opened} commands={commands} status={summary} shortcut={shortcut} onDismiss={() => void Panel.dismiss()} /> : <>
-      <header className="workbar draggable">
-        <button className="icon-button back-button" aria-label="返回命令面板" title="返回命令面板 (Esc)" onClick={() => navigate("commands")}><ArrowLeft size={17} /></button>
-        <nav aria-label="工作区">{tabs.map(({ id, title: label, icon: Icon }) =>
-          <button key={id} aria-current={id === tab ? "page" : undefined} disabled={id === "layout" && locked && !host} onClick={() => navigate(id)}>
-            <Icon size={15} /><span>{label}</span>
-          </button>)}</nav>
-        <button className="icon-button close-panel" aria-label="隐藏面板" onClick={() => void Panel.dismiss()}><X size={16} /></button>
-      </header>
-      <main className="main">
-        <div className="content">
-          <header className="page-header">
-            <div><h1>{title}</h1>{dirty && <span className="unsaved"><i /> 有未保存的更改</span>}</div>
-            <div className="header-actions">
+      {/* Global 1-Click Incoming Pair Approval Banner (visible on ANY view) */}
+      {pending.map((req) => (
+        <div key={req.id} className="pair-banner incoming" role="alertdialog" aria-label="收到互联请求">
+          <span className="pair-banner-icon"><Link2 size={14} /></span>
+          <div className="pair-banner-text">
+            <strong>{req.name}</strong>
+            <span className="os-tag">{req.os === "darwin" ? "macOS" : req.os === "windows" ? "Windows" : req.os}</span>
+            <span>请求建立加密互联</span>
+            <span className="pair-code">验证码 {req.code}</span>
+          </div>
+          <div className="pair-banner-actions">
+            <button type="button" className="button secondary compact" onClick={() => void rejectPair(req.id)}>拒绝</button>
+            <button type="button" className="button primary compact" onClick={() => void acceptPair(req.id)}>
+              <Check size={12} /> 接受并互联
+            </button>
+          </div>
+        </div>
+      ))}
+
+      {/* Global Outgoing Approval Wait Banner */}
+      {outgoing && (
+        <div className="pair-banner outgoing" role="status">
+          <span className="pair-banner-icon"><Radar size={14} /></span>
+          <div className="pair-banner-text">
+            <strong>{outgoing.waiting ? `等待 ${outgoing.name || outgoing.address} 点击接受…` : `正在连接 ${outgoing.name || outgoing.address}…`}</strong>
+            {outgoing.code && <span className="pair-code">验证码 {outgoing.code}</span>}
+          </div>
+          <div className="pair-banner-actions">
+            <button type="button" className="button secondary compact" onClick={() => void Controller.cancelConnect()}>取消</button>
+          </div>
+        </div>
+      )}
+
+      {tab === "commands" ? (
+        <CommandPalette
+          key={opened}
+          commands={commands}
+          status={summary}
+          shortcut={shortcut}
+          onDismiss={() => void Panel.dismiss()}
+        />
+      ) : (
+        <>
+          <header className="workbar draggable">
+            <button
+              type="button"
+              className="back-button"
+              aria-label="返回命令面板"
+              title="返回命令面板 (Esc)"
+              onClick={() => navigate("commands")}
+            >
+              <ArrowLeft size={14} />
+            </button>
+            <nav className="nav-tabs" aria-label="工作区">
+              {tabs.map(({ id, title: label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={id === tab ? "page" : undefined}
+                  onClick={() => {
+                    if (id === "connection") void Controller.refreshDiscovery().catch(() => {});
+                    navigate(id);
+                  }}
+                >
+                  <Icon size={13} />
+                  <span>{label}</span>
+                  {id === "connection" && discovered.length > 0 && connections === 0 && (
+                    <span className="tab-dot" />
+                  )}
+                </button>
+              ))}
+            </nav>
+            <div className="workbar-actions">
+              {dirty && <span className="unsaved"><i /> 未保存</span>}
               {summary}
-              <button className={`button ${running ? "secondary" : "primary"}`} disabled={busy || status.phase === "stopping"}
-                onClick={() => void runAction(running ? "stop" : "start")}>
-                {running ? <Square size={15} /> : <Radio size={17} />}
-                {phase === "stopping" ? "正在停止" : actionTitle}
+              {connections > 0 ? (
+                <button
+                  type="button"
+                  className="button compact stop-action"
+                  onClick={() => { void Controller.disconnectAll(); notify("已断开所有设备"); }}
+                >
+                  <Unplug size={12} /> 断开
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button compact secondary"
+                  onClick={() => { void Controller.refreshDiscovery().catch(() => {}); navigate("connection"); }}
+                >
+                  <Radar size={12} /> 查找设备
+                </button>
+              )}
+              <span className="header-sep" />
+              <button
+                type="button"
+                className="icon-button close-panel"
+                aria-label="隐藏面板"
+                title="隐藏面板"
+                onClick={() => void Panel.dismiss()}
+              >
+                <X size={15} />
               </button>
             </div>
           </header>
 
-          {tab === "connection" && <div className="mode-row">
-            <div className="mode-switch" aria-label="本机角色">
-              <button aria-pressed={host} className={host ? "active" : ""} disabled={locked} onClick={() => changeMode("host")}><MonitorUp size={16} /> 共享本机键鼠</button>
-              <button aria-pressed={!host} className={!host ? "active" : ""} disabled={locked} onClick={() => changeMode("client")}><Laptop size={16} /> 由其他电脑控制</button>
-            </div>
-          </div>}
+          <main className="main">
+            <div className="content">
+              {status.error && tab !== "activity" && (
+                <div className="error-banner" role="status">
+                  <CircleAlert size={15} />
+                  <span>{status.error}</span>
+                </div>
+              )}
 
-          {status.error && tab !== "activity" && <div className="error-banner" role="status"><CircleAlert size={17} />{status.error}</div>}
+              {tab === "routing" && (
+                <RoutingMatrix
+                  devices={devices}
+                  localName={localName}
+                  routing={routing}
+                  presets={presets}
+                  keymap={keymap}
+                  status={status}
+                  onChangeRouting={(next) => void updateRouting(next)}
+                  onApplyPreset={(id) => void applyPreset(id)}
+                  onCreatePreset={() => setPresetModal({ mode: "create" })}
+                  onEditPreset={(preset) => setPresetModal({ mode: "rename", preset })}
+                  onOverwritePreset={(id) => void overwritePreset(id)}
+                  onDeletePreset={(id) => void deletePreset(id)}
+                />
+              )}
 
-          {tab === "layout" && (
-            <>
-              <div className="layout-columns">
-                <section className="card layout-card" aria-labelledby="arrangement-title">
-                  <div className="card-header">
-                    <div className="heading-with-icon"><Grip size={19} /><h2 id="arrangement-title">屏幕排列</h2></div>
-                    <div className="card-actions">
-                      <button className="button secondary compact" disabled={locked || !dirty} onClick={() => void runAction("save")}><Save size={15} /> 保存布局</button>
-                      <button className="button subtle compact" disabled={locked} onClick={() => addAt()}><Plus size={17} /> 添加屏幕</button>
+              {tab === "keymap" && (
+                <KeymapEditor
+                  keymap={keymap}
+                  presets={presets}
+                  layoutPresets={layoutPresets}
+                  devices={devices}
+                  localName={localName}
+                  onSaveKeymap={(next) => void saveKeymap(next)}
+                  onResetKeymap={() => void resetKeymap()}
+                  onRunBinding={(id) => void runBinding(id)}
+                />
+              )}
+
+              {tab === "layout" && (
+                <div className="layout-view">
+                  <section className="preset-bar" aria-label="常用相对位置">
+                    <div className="preset-list">
+                      {layoutPresets.map((lp) => {
+                        const active = activeLayoutId === lp.id;
+                        const bound = keymap.bindings.find((b) => b.action === "apply_layout" && b.target === lp.id);
+                        const keys = bound ? formatBindingKeys(bound, keymap.leader) : [];
+                        return (
+                          <div key={lp.id} className={`preset-chip ${active ? "active" : ""}`}>
+                            <button type="button" className="preset-trigger" onClick={() => void applyLayoutPreset(lp.id)}>
+                              {active && <Check size={12} className="preset-check" />}
+                              <span className="preset-name">{lp.name}</span>
+                              {keys.length > 0 && <Keys items={keys} />}
+                            </button>
+                            {active && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="preset-tool"
+                                  title="用当前拖拽排列覆盖此位置方案"
+                                  aria-label={`更新位置方案 ${lp.name}`}
+                                  onClick={() => void overwriteLayoutPreset(lp.id)}
+                                >
+                                  <RefreshCw size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="preset-tool"
+                                  title="重命名位置方案"
+                                  aria-label={`重命名位置方案 ${lp.name}`}
+                                  onClick={() => setLayoutPresetModal({ mode: "rename", preset: lp })}
+                                >
+                                  <Pencil size={11} />
+                                </button>
+                                {layoutPresets.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="preset-tool danger-icon"
+                                    title="删除位置方案"
+                                    aria-label={`删除位置方案 ${lp.name}`}
+                                    onClick={() => void deleteLayoutPreset(lp.id)}
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  </div>
-                  <Board layout={layout} status={status} selected={focused} locked={locked}
-                    onSelect={select} onMove={move} onAdd={addAt} />
-                  <div className="canvas-footer">
-                    <div className="legend"><span><i className="legend-dot blue" /> 本机</span><span><i className="legend-dot green" /> 已连接</span><span><i className="legend-dot gray" /> 离线</span></div>
-                    <span>{Object.keys(layout.screens).length} 台屏幕</span>
-                  </div>
-                </section>
-
-                <div className="inspector-column">
-                  <Inspector key={focused} name={focused} layout={layout} status={status} locked={locked}
-                    onMove={move} onRename={rename} onRemove={() => setRemoving(focused)} />
-                  <section className="card option-card">
-                    <div className="option-title"><Clipboard size={18} /><h2>共享剪贴板</h2>
-                      <button className="switch" type="button" role="switch" aria-label="共享剪贴板"
-                        aria-checked={draft.clipboard} disabled={locked} onClick={() => edit({ clipboard: !draft.clipboard })}><span /></button>
-                    </div>
-                    <p>在已连接的电脑之间复制纯文本。</p>
+                    <button type="button" className="button subtle compact" onClick={() => setLayoutPresetModal({ mode: "create" })}>
+                      <Plus size={13} /> 存为常用位置
+                    </button>
                   </section>
-                </div>
-              </div>
-              <div className="bottom-strip">
-                <span className="bottom-icon"><ShieldCheck size={20} /></span>
-                <div><strong>{running ? `${connections} 台设备已连接` : secureReady ? "已配置安全配对" : "配对第一台设备"}</strong>
-                  <p>{running ? "按 Ctrl + Alt + F12 可立即返回主机。" : secureReady ? "启动共享后，远程设备即可连接。" : "在两台电脑上交换证书指纹，建立加密连接。"}</p></div>
-                <button className="button link-button" onClick={() => setTab("connection")}>连接设置 <ArrowRight size={15} /></button>
-              </div>
-            </>
-          )}
 
-          {tab === "connection" && (
-            <div className="connection-columns">
-              <section className="card form-card">
-                <div className="section-heading"><span className="device-icon"><Wifi size={19} /></span><div>
-                  <h2>{host ? "主机设置" : "连接到主机"}</h2>
-                  <p>{host ? "控制其他设备，同时向已配对的客户端提供连接。" : "连接成功后，这台电脑会出现在主机的屏幕布局中。"}</p>
-                </div></div>
-                {host ? <>
-                  <label className="field">监听地址<input value={draft.listen} disabled={locked} onChange={(e) => edit({ listen: e.target.value })} placeholder=":24800" /></label>
-                  <label className="field">受信任的客户端指纹<textarea rows={3} spellCheck={false} value={draft.trustedClients} disabled={locked}
-                    placeholder="粘贴另一台电脑上显示的 SHA-256 指纹" onChange={(e) => edit({ trustedClients: e.target.value })} /></label>
-                  <p className="field-hint">多个客户端指纹用逗号或换行分隔。客户端的屏幕名称也须添加到布局。</p>
-                </> : <>
-                  <label className="field">主机地址<input value={draft.server} disabled={locked} onChange={(e) => edit({ server: e.target.value })} placeholder="192.168.1.10:24800" /></label>
-                  <label className="field">本机屏幕名称<input value={draft.name} disabled={locked} onChange={(e) => edit({ name: e.target.value })} />
-                    <span className="field-hint">与主机布局中的屏幕名称一致。</span></label>
-                  <label className="field">主机证书指纹<textarea rows={2} spellCheck={false} value={draft.trustedServer} disabled={locked}
-                    placeholder="粘贴主机上显示的 SHA-256 指纹" onChange={(e) => edit({ trustedServer: e.target.value })} /></label>
-                  <label className="inline-toggle"><span>共享纯文本剪贴板</span><button className="switch" role="switch" aria-label="共享剪贴板"
-                    aria-checked={draft.clipboard} disabled={locked} onClick={() => edit({ clipboard: !draft.clipboard })}><span /></button></label>
-                </>}
-                <div className="form-actions"><button className="button secondary" disabled={locked || !dirty} onClick={() => void runAction("save")}><Save size={16} /> 保存设置</button></div>
-              </section>
-              <section className="card identity-card">
-                <div className="section-heading"><span className="device-icon"><ShieldCheck size={19} /></span><div><h2>本机证书</h2><p>将此指纹填入另一台电脑的连接设置。</p></div></div>
-                <div className="certificate">{workspace.fingerprint.match(/.{1,4}/g)?.join(" ")}</div>
-                <button className="button secondary" onClick={() => void copy()}><Copy size={16} /> 复制指纹</button>
-                <div className="address-box"><strong>{host ? "本机地址" : "当前连接"}</strong>
-                  {host ? (workspace.addresses.length ? workspace.addresses.map((ip) => <code key={ip}>{`${ip}:${(status.address || draft.listen).split(":").at(-1) || "24800"}`}</code>) : <span>未检测到可用的 IPv4 地址</span>)
-                    : <code>{status.address || draft.server || "尚未配置主机"}</code>}
+                  <div className="layout-columns">
+                    <section className="panel layout-panel" aria-labelledby="arrangement-title">
+                      <div className="panel-header">
+                        <div className="panel-title">
+                          <h2 id="arrangement-title">屏幕排列</h2>
+                          <span className="count-badge">{Object.keys(layout.screens).length} 台</span>
+                        </div>
+                        <div className="panel-actions">
+                          <button
+                            type="button"
+                            className="button secondary compact"
+                            disabled={!dirty}
+                            onClick={() => void saveConfig()}
+                          >
+                            <Save size={13} /> 应用并保存
+                          </button>
+                          <button
+                            type="button"
+                            className="button subtle compact"
+                            onClick={() => addAt()}
+                          >
+                            <Plus size={14} /> 添加
+                          </button>
+                        </div>
+                      </div>
+                      <Board
+                        layout={layout}
+                        status={status}
+                        selected={focused}
+                        locked={false}
+                        onSelect={select}
+                        onMove={move}
+                        onAdd={addAt}
+                      />
+                      <div className="canvas-footer">
+                        <div className="legend">
+                          <span><i className="legend-dot host" /> 本机</span>
+                          <span><i className="legend-dot online" /> 已连接</span>
+                          <span><i className="legend-dot offline" /> 离线</span>
+                        </div>
+                        <span className="muted-inline">拖动屏幕调整位置，保存后可在命令面板预览切换</span>
+                      </div>
+                    </section>
+
+                    <div className="inspector-column">
+                      <Inspector
+                        key={focused}
+                        name={focused}
+                        layout={layout}
+                        status={status}
+                        locked={false}
+                        onMove={move}
+                        onRename={rename}
+                        onRemove={() => setRemoving(focused)}
+                      />
+                      <section className="panel option-panel">
+                        <div className="option-row">
+                          <div className="option-copy">
+                            <div className="option-label">
+                              <Clipboard size={13} />
+                              <span>共享剪贴板</span>
+                            </div>
+                            <p>同步纯文本</p>
+                          </div>
+                          <button
+                            className="switch"
+                            type="button"
+                            role="switch"
+                            aria-label="共享剪贴板"
+                            aria-checked={draft.clipboard}
+                            onClick={() => void toggleClipboard()}
+                          >
+                            <span />
+                          </button>
+                        </div>
+                      </section>
+                    </div>
+                  </div>
                 </div>
-              </section>
+              )}
+
+              {tab === "connection" && (
+                <DevicesView
+                  status={status}
+                  draft={draft}
+                  addresses={workspace.addresses}
+                  fingerprint={workspace.fingerprint}
+                  onRefresh={() => { void Controller.refreshDiscovery().catch(() => {}); notify("已发送局域网探测"); }}
+                  onConnect={(addr, fp, name) => void connectPeer(addr, fp, name)}
+                  onCancelConnect={() => void Controller.cancelConnect()}
+                  onDisconnectPeer={(name) => { void Controller.disconnectPeer(name); notify(`已断开 ${name}`); }}
+                  onForgetTrusted={(fp) => void forgetTrusted(fp)}
+                  onCopyFingerprint={() => void copy()}
+                  onToggleClipboard={() => void toggleClipboard()}
+                />
+              )}
+
+              {tab === "activity" && (
+                <section className="panel activity-panel">
+                  <div className="panel-header">
+                    <div className="panel-title">
+                      <h2>活动记录</h2>
+                      <span className="count-badge">{status.records.length} 条</span>
+                    </div>
+                  </div>
+                  {status.records.length ? (
+                    <ol className="activity-list">
+                      {status.records.slice().reverse().map((record, index) => (
+                        <li key={`${record.time}-${index}`}>
+                          <time>{record.time}</time>
+                          <i className={`record-dot ${record.level}`} />
+                          <span>{record.text}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <div className="empty-activity">
+                      <ListChecks size={24} strokeWidth={1.6} />
+                      <h3>暂无活动记录</h3>
+                      <p>发现局域网设备、建立互联或切换路由后，事件会显示在这里。</p>
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
-          )}
+          </main>
 
-          {tab === "activity" && (
-            <section className="card activity-card">
-              <div className="card-header"><div className="heading-with-icon"><ListChecks size={19} /><h2>连接记录</h2></div>
-                <span className="muted">{status.records.length} 条记录</span></div>
-              {status.records.length ? (
-                <ol className="activity-list">
-                  {status.records.slice().reverse().map((record, index) =>
-                    <li key={`${record.time}-${index}`}><time>{record.time}</time><i className={`record-dot ${record.level}`} /><span>{record.text}</span></li>)}
-                </ol>
-              ) : <div className="empty-activity"><ListChecks size={32} /><h3>暂无连接记录</h3><p>启动共享或连接主机后，记录会显示在这里。</p></div>}
-            </section>
-          )}
+          <footer className="workspace-footer draggable">
+            <div className="footer-left">
+              <Brand compact />
+              <span className="footer-sep" />
+              <span className="footer-note" title={`Leader ${keymap.leader || "未设"} · 指针 ${routing.pointer.source || "any"} · ${routing.audio.enabled ? `声音 → ${routing.audio.target}` : "声音各自播放"}`}>
+                Leader {keymap.leader || "未设"} · 指针 {routing.pointer.source === "any" ? "任意" : routing.pointer.source === localName ? "本机" : routing.pointer.source} · {routing.audio.enabled ? `声音 → ${routing.audio.target === localName ? "本机" : routing.audio.target}` : "声音关闭"}
+              </span>
+            </div>
+            <div className="footer-actions">
+              {dirty && (
+                <>
+                  <button type="button" className="footer-action primary" onClick={() => void saveConfig()}>
+                    <span>保存</span>
+                    <Keys items={["Ctrl", "S"]} />
+                  </button>
+                  <span className="footer-sep" />
+                </>
+              )}
+              <button type="button" className="footer-action" onClick={() => cycleTab(1)}>
+                <span>切换标签</span>
+                <Keys items={["Tab"]} />
+              </button>
+              <span className="footer-sep" />
+              <button type="button" className="footer-action" onClick={() => setTab("commands")}>
+                <span>命令</span>
+                <Keys items={["Ctrl", "K"]} />
+              </button>
+              <span className="footer-sep" />
+              <button type="button" className="footer-action" onClick={() => setTab("commands")}>
+                <span>返回</span>
+                <Keys items={["Esc"]} />
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
+
+      {/* Live Which-Key Leader HUD */}
+      {status.leader?.active && (
+        <div className="leader-hud" role="status" aria-live="polite">
+          <span className="leader-hud-badge">
+            <Keys items={["Leader", ...(status.leader.prefix ? status.leader.prefix.split(" ") : [])]} />
+          </span>
+          <div className="leader-hud-hints">
+            {(status.leader.hints ?? []).slice(0, 6).map((h) => (
+              <span key={h.key} className="leader-hud-item">
+                <kbd>{h.key}</kbd> {h.label}
+              </span>
+            ))}
+          </div>
         </div>
-      </main>
-      <footer className="workspace-footer"><span><Keys items={["Esc"]} /> 返回命令面板</span><span><Keys items={["Ctrl", "K"]} /> 搜索命令</span></footer>
-      </>}
+      )}
 
-      {message && <div className={`toast ${message.error ? "toast-error" : ""}`} role={message.error ? "alert" : "status"}>
-        {message.error ? <CircleAlert size={19} /> : <CircleCheck size={19} />} <span>{message.text}</span>
-        <button className="icon-button" aria-label="关闭提示" onClick={() => setMessage(undefined)}><X size={16} /></button>
-      </div>}
-      {adding && <NameDialog layout={layout} cell={adding} onClose={() => setAdding(undefined)} onAdd={(name) => add(name, adding)} />}
-      {removing && <Modal title="移除屏幕" onClose={() => setRemoving(undefined)}>
-        <p className="modal-description">从布局中移除 <strong>{removing}</strong>？保存后，该屏幕将无法连接此主机。</p>
-        <div className="modal-actions"><button className="button secondary" onClick={() => setRemoving(undefined)}>取消</button>
-          <button className="button danger" onClick={() => remove(removing)}>移除屏幕</button></div>
-      </Modal>}
+      {message && (
+        <div className={`toast ${message.error ? "toast-error" : ""}`} role={message.error ? "alert" : "status"}>
+          {message.error ? <CircleAlert size={15} className="toast-icon" /> : <CircleCheck size={15} className="toast-icon" />}
+          <span>{message.text}</span>
+          <button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setMessage(undefined)}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {adding && (
+        <NameDialog
+          layout={layout}
+          cell={adding}
+          onClose={() => setAdding(undefined)}
+          onAdd={(name) => add(name, adding)}
+        />
+      )}
+
+      {presetModal && (
+        <PresetDialog
+          title={presetModal.mode === "rename" ? "重命名配置方案" : "保存当前路由为新配置"}
+          description="配置方案会保存指针、键盘与音频的完整组合，可在命令面板或 Leader 快捷键中秒切。"
+          placeholder="例如 Mac 触摸板 + 声音在本机"
+          initialName={presetModal.preset?.name ?? ""}
+          onClose={() => setPresetModal(null)}
+          onSave={savePresetModal}
+        />
+      )}
+
+      {layoutPresetModal && (
+        <PresetDialog
+          title={layoutPresetModal.mode === "rename" ? "重命名常用位置" : "保存当前相对位置"}
+          description="保存后可在命令面板实时预览屏幕拓扑，按回车一键切换并自动同步到对端。"
+          placeholder="例如 办公室 · Mac 在左侧"
+          initialName={layoutPresetModal.preset?.name ?? ""}
+          onClose={() => setLayoutPresetModal(null)}
+          onSave={saveLayoutPresetModal}
+        />
+      )}
+
+      {removing && (
+        <Modal title="移除屏幕" onClose={() => setRemoving(undefined)}>
+          <p className="modal-description">
+            从布局中移除 <strong>{removing}</strong>？保存后该设备将不再参与边缘跨屏。
+          </p>
+          <div className="modal-actions">
+            <button type="button" className="button secondary" onClick={() => setRemoving(undefined)}>取消</button>
+            <button type="button" className="button danger" onClick={() => remove(removing)}>移除屏幕</button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -411,50 +1185,103 @@ function Inspector({ name, layout, status, locked, onMove, onRename, onRemove }:
   onMove: (name: string, cell: Cell) => void; onRename: (name: string, raw: string) => string; onRemove: () => void;
 }) {
   const local = name === layout.primary;
-  const device = local ? status.local : status.peers[name];
+  const device = local ? status.local : status.peers?.[name];
   const position = layout.screens[name];
   const origin = layout.screens[layout.primary];
   const [value, setValue] = useState(name);
   const [error, setError] = useState("");
   const Icon = local ? Monitor : Laptop;
   function submit(event: FormEvent) { event.preventDefault(); setError(onRename(name, value)); }
-  return <section className="card inspector">
-    <div className="inspector-title"><h2>屏幕详情</h2></div>
-    <div className="device-heading">
-      <span className="device-icon"><Icon size={22} /></span>
-      <div><strong title={name}>{name}</strong><span>{local ? "本机 · 主屏幕" : device ? "远程设备 · 已连接" : "远程设备 · 离线"}</span></div>
-    </div>
-    <form onSubmit={submit}>
-      <label className="field">屏幕名称
-        <div className="inline-edit"><input value={value} onChange={(event) => { setValue(event.target.value); setError(""); }} disabled={locked} />
-          {value.trim() !== name && <button type="submit" disabled={locked} className="button subtle compact">确认</button>}
+
+  return (
+    <section className="panel inspector">
+      <div className="device-heading">
+        <span className={`device-icon ${local ? "host" : device ? "online" : ""}`}>
+          <Icon size={14} />
+        </span>
+        <div className="device-copy">
+          <strong title={name}>{name}</strong>
+          <span>{local ? "本机 · 主屏" : device ? `远程 · ${device.os || "在线"}` : "远程 · 离线"}</span>
         </div>
-      </label>
-      {error && <span className="field-error">{error}</span>}
-    </form>
-    <div className="position-section"><strong>相对主屏位置</strong>
-      <div className="coordinates"><span>列 <b>{position.column - origin.column}</b></span><span>行 <b>{position.row - origin.row}</b></span></div>
-      {!local && <div className="nudge-row" aria-label="移动屏幕">
-        {directions.map((direction, index) => {
-          const Move = moveIcons[index];
-          return <button key={direction.label} className="icon-button nudge" disabled={locked}
-            onClick={() => onMove(name, addCell(position, direction))} title={direction.label} aria-label={direction.label}><Move size={16} /></button>;
-        })}
-      </div>}
-    </div>
-    {device?.width > 0 && <p className="resolution">分辨率 <b>{device.width} × {device.height}</b></p>}
-    {!local && <button className="button remove-button" disabled={locked} onClick={onRemove}><Trash2 size={15} /> 移除屏幕</button>}
-  </section>;
+      </div>
+
+      <form onSubmit={submit} className="inspector-form">
+        <label className="field">
+          设备名称
+          <div className="inline-edit">
+            <input
+              value={value}
+              onChange={(event) => { setValue(event.target.value); setError(""); }}
+              disabled={locked}
+            />
+            {value.trim() !== name && (
+              <button type="submit" disabled={locked} className="button subtle compact">确认</button>
+            )}
+          </div>
+        </label>
+        {error && <span className="field-error">{error}</span>}
+      </form>
+
+      <div className="meta-section">
+        <div className="meta-row">
+          <span className="meta-label">位置</span>
+          <div className="coordinates">
+            <span>列 <b>{position.column - origin.column}</b></span>
+            <span>行 <b>{position.row - origin.row}</b></span>
+          </div>
+        </div>
+        {!local && (
+          <div className="nudge-row" aria-label="移动屏幕">
+            {directions.map((direction, index) => {
+              const Move = moveIcons[index];
+              return (
+                <button
+                  key={direction.label}
+                  type="button"
+                  className="icon-button nudge"
+                  disabled={locked}
+                  onClick={() => onMove(name, addCell(position, direction))}
+                  title={direction.label}
+                  aria-label={direction.label}
+                >
+                  <Move size={13} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {device?.width > 0 && (
+          <div className="meta-row resolution-row">
+            <span className="meta-label">分辨率</span>
+            <b>{device.width} × {device.height}</b>
+          </div>
+        )}
+      </div>
+
+      {!local && (
+        <button type="button" className="button remove-button" disabled={locked} onClick={onRemove}>
+          <Trash2 size={13} /> 移除屏幕
+        </button>
+      )}
+    </section>
+  );
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   const titleID = useId();
   useEffect(() => { if (dialog && !dialog.open) dialog.showModal(); }, [dialog]);
-  return <dialog ref={setDialog} className="modal" aria-labelledby={titleID} onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <div className="modal-header"><h2 id={titleID}>{title}</h2><button className="icon-button" aria-label="关闭窗口" onClick={onClose}><X size={19} /></button></div>
-    {children}
-  </dialog>;
+  return (
+    <dialog ref={setDialog} className="modal" aria-labelledby={titleID} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      <div className="modal-header">
+        <h2 id={titleID}>{title}</h2>
+        <button type="button" className="icon-button" aria-label="关闭窗口" onClick={onClose}>
+          <X size={15} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
 }
 
 function NameDialog({ layout, cell, onClose, onAdd }: {
@@ -468,15 +1295,66 @@ function NameDialog({ layout, cell, onClose, onAdd }: {
     const value = name.trim();
     setError(validateName(layout, value) || onAdd(value));
   }
-  return <Modal title="添加屏幕" onClose={onClose}>
-    <form onSubmit={submit}>
-      <p className="modal-description">填写远程电脑的屏幕名称，放到第 {cell.column - primary.column} 列、第 {cell.row - primary.row} 行。</p>
-      <label className="field">屏幕名称<input autoFocus value={name} placeholder="例如 office-laptop" onChange={(event) => { setName(event.target.value); setError(""); }} /></label>
-      {error && <p className="field-error" role="alert">{error}</p>}
-      <div className="modal-actions"><button className="button secondary" type="button" onClick={onClose}>取消</button>
-        <button className="button primary" type="submit"><Plus size={17} /> 添加屏幕</button></div>
-    </form>
-  </Modal>;
+  return (
+    <Modal title="添加设备屏幕" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="modal-description">
+          填写远程电脑名称（如 macbook），放到第 {cell.column - primary.column} 列、第 {cell.row - primary.row} 行。
+        </p>
+        <label className="field">
+          设备名称
+          <input
+            autoFocus
+            value={name}
+            placeholder="例如 macbook"
+            onChange={(event) => { setName(event.target.value); setError(""); }}
+          />
+        </label>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <div className="modal-actions">
+          <button className="button secondary" type="button" onClick={onClose}>取消</button>
+          <button className="button primary" type="submit"><Plus size={14} /> 添加</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function PresetDialog({ title, description, placeholder, initialName, onClose, onSave }: {
+  title: string;
+  description: string;
+  placeholder: string;
+  initialName: string;
+  onClose: () => void;
+  onSave: (name: string) => Promise<string>;
+}) {
+  const [name, setName] = useState(initialName);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(await onSave(name));
+  }
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)}>
+        <p className="modal-description">{description}</p>
+        <label className="field">
+          名称
+          <input
+            autoFocus
+            value={name}
+            placeholder={placeholder}
+            onChange={(event) => { setName(event.target.value); setError(""); }}
+          />
+        </label>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <div className="modal-actions">
+          <button className="button secondary" type="button" onClick={onClose}>取消</button>
+          <button className="button primary" type="submit"><Save size={14} /> 保存</button>
+        </div>
+      </form>
+    </Modal>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(<App />);
