@@ -15,7 +15,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-//go:embed icon.png
+//go:embed tray.png
 var trayIcon []byte
 
 var PanelOpened = mygo.NewEvent[bool]("panel-opened")

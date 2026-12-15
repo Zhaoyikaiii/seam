@@ -1,6 +1,10 @@
-# Seam
+<p align="center">
+  <img src="cmd/seam/icon.png" width="88" height="88" alt="Seam App Icon" />
+</p>
 
-<p>
+<h1 align="center">Seam</h1>
+
+<p align="center">
   <a href="https://github.com/Zhaoyikaiii/seam/releases/latest"><img src="https://img.shields.io/github/v/release/Zhaoyikaiii/seam?style=flat-square&color=e11d48" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-18181b?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Go-0%20CGO-18181b?style=flat-square" alt="Go 0 CGO" />

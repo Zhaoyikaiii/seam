@@ -26,9 +26,10 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className={`brand ${compact ? "brand-compact" : ""}`}>
       <span className="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 16 16" width={compact ? 11 : 13} height={compact ? 11 : 13} fill="none">
-          <path d="M2.5 5.25A1.75 1.75 0 0 1 4.25 3.5h3A1.75 1.75 0 0 1 9 5.25v5.5a1.75 1.75 0 0 1-1.75 1.75h-3A1.75 1.75 0 0 1 2.5 10.75v-5.5Z" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M9.5 5.5h2.25A1.75 1.75 0 0 1 13.5 7.25v3.5a1.75 1.75 0 0 1-1.75 1.75H9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <svg viewBox="0 0 18 18" width={compact ? 13 : 15} height={compact ? 13 : 15} fill="none">
+          <rect x="1.75" y="4.25" width="7" height="8" rx="1.75" stroke="currentColor" strokeWidth="1.5" />
+          <line x1="10.75" y1="7" x2="10.75" y2="12" stroke="var(--accent)" strokeWidth="1.7" strokeLinecap="round" />
+          <rect x="12.75" y="6.75" width="3.75" height="5.5" rx="1.4" stroke="currentColor" strokeWidth="1.5" />
         </svg>
       </span>
       <strong>Seam</strong>
