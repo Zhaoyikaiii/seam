@@ -12,6 +12,20 @@
 
 A cross-platform peripheral routing and sharing tool built with Go, React, and MyGo. Seam stitches your Windows, macOS, and Linux (X11) displays together at the edge with a unified keyboard-first command palette for sharing pointers, keyboards, multi-finger touchpad gestures, and LAN audio.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/command-palette.png" width="380" alt="Command Palette &amp; Live Layout Preview" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/layout.png" width="380" alt="Proportional 2D Screen Arrangement" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/routing.png" width="380" alt="Pointer, Keyboard, Audio &amp; Touchpad Gesture Routing" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/keymap.png" width="380" alt="Global Summon Key &amp; Leader Keymap" />
+</p>
+
 ## Install
 
 Seam is an open-source, community-signed desktop app (ad-hoc signed on macOS by default, with GitHub Build Provenance attestations and `SHA256SUMS.txt` on every release). Using the one-line installer or Homebrew clears quarantine flags automatically and verifies SHA-256 checksums.
