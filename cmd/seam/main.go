@@ -3,11 +3,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
+	"seam/internal/audio"
 	"seam/internal/desktopapp"
 	"seam/internal/updater"
 
@@ -25,7 +28,26 @@ func resolveAppVersion() string {
 
 func main() {
 	profile := flag.String("profile", "", "use a separate Seam settings directory")
+	checkAudio := flag.Bool("check-audio", false, "check system audio levels for 10 seconds without sharing input or sending audio")
 	flag.Parse()
+	if *checkAudio {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		frames := 0
+		var peak float32
+		err := audio.NewEngine().Capture(ctx, false, func(pcm []byte) {
+			frames++
+			peak = max(peak, audio.RMSLevel(pcm))
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("system audio: frames=%d peak=%.5f", frames, peak)
+		if peak == 0 {
+			log.Fatal("no signal: play sound and check system audio recording permission")
+		}
+		return
+	}
 	if err := run(*profile); err != nil {
 		log.Fatal(err)
 	}

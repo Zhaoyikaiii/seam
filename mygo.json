@@ -16,6 +16,7 @@
       "LSUIElement": true,
       "CFBundleDevelopmentRegion": "en",
       "CFBundleLocalizations": ["en", "zh-CN"],
+      "NSAudioCaptureUsageDescription": "Seam streams system audio to the paired device selected in audio routing.",
       "NSLocalNetworkUsageDescription": "Seam discovers and connects to your other computers on the local network."
     }
   }

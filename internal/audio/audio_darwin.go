@@ -6,7 +6,7 @@ package audio
 
 import (
 	"context"
-	"errors"
+
 	"fmt"
 	"sync"
 	"unsafe"
@@ -65,6 +65,7 @@ func loadDarwinAudio() error {
 
 		if ca, err := purego.Dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", purego.RTLD_LAZY); err == nil {
 			if _, err := purego.Dlsym(ca, "AudioHardwareCreateProcessTap"); err == nil {
+				bindTap(ca)
 				hasProcessTap = true
 			}
 		}
@@ -169,16 +170,4 @@ func (darwinEngine) Render(ctx context.Context, mixer *Mixer) error {
 	}
 	<-ctx.Done()
 	return nil
-}
-
-func (darwinEngine) Capture(ctx context.Context, muteLocal bool, onFrame func([]byte)) error {
-	if err := loadDarwinAudio(); err != nil {
-		return err
-	}
-	if !hasProcessTap {
-		return errors.New("macOS 系统声音采集需要 macOS 14.2+（Core Audio Process Tap）")
-	}
-	// Core Audio Process Tap requires Objective-C CATapDescription allocation + Aggregate Device IOProc.
-	// Return a clear diagnostic until the Objective-C helper is bundled on macOS.
-	return errors.New("macOS Core Audio Tap 需在 macOS 环境启用系统音频录制权限并完成原生音频桥接初始化")
 }

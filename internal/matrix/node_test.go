@@ -70,9 +70,13 @@ func (d *fakeDesktop) WriteClipboard(string) error    { return nil }
 type fakeAudio struct {
 	mu       sync.Mutex
 	rendered [][]byte
+	mutes    chan bool
 }
 
-func (a *fakeAudio) Capture(ctx context.Context, _ bool, onFrame func([]byte)) error {
+func (a *fakeAudio) Capture(ctx context.Context, mute bool, onFrame func([]byte)) error {
+	if a.mutes != nil {
+		a.mutes <- mute
+	}
 	frame := make([]byte, audio.FrameBytes)
 	binary.LittleEndian.PutUint16(frame[0:], uint16(8888))
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -160,7 +164,7 @@ func TestBidirectionalSplitRoutingAndAudio(t *testing.T) {
 		Screens: map[string]share.Cell{"windows": {Column: 0}, "macbook": {Column: 1}},
 	}
 	winDev, macDev := newFakeDesktop(), newFakeDesktop()
-	winAudio, macAudio := &fakeAudio{}, &fakeAudio{}
+	winAudio, macAudio := &fakeAudio{}, &fakeAudio{mutes: make(chan bool, 4)}
 	logger := log.New(io.Discard, "", 0)
 
 	// Configure the exact hybrid workflow:
@@ -238,6 +242,23 @@ func TestBidirectionalSplitRoutingAndAudio(t *testing.T) {
 			t.Fatal("expected audio frames rendered on windows")
 		}
 		time.Sleep(15 * time.Millisecond)
+	}
+
+	// 切换源端静音时必须重建采集，且保留同一个网络连接。
+	for i, want := range []bool{true, false, true} {
+		if i > 0 {
+			next := winNode.Snapshot().Routing
+			next.Audio.MuteSource = want
+			winNode.SetRouting(next)
+		}
+		select {
+		case got := <-macAudio.mutes:
+			if got != want {
+				t.Fatalf("capture mute=%v, want %v", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("capture did not start with mute=%v", want)
+		}
 	}
 
 	// 4. Test live Leader sequence (DefaultLeader -> a -> t) toggles audio and syncs to peer!

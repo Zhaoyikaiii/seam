@@ -110,6 +110,9 @@ type Node struct {
 	audioCtx      context.Context
 	captureCancel context.CancelFunc
 	captureActive bool
+	captureMuted  bool
+	macStreamCancel context.CancelFunc
+	macMuted      bool
 	renderCancel  context.CancelFunc
 	renderActive  bool
 }
@@ -1714,7 +1717,12 @@ func (n *Node) reconcileAudioLocked() {
 		isAudioSource && n.peers[ar.Target] != nil
 	wantRender := ar.Enabled && ar.Target == n.localName && len(n.peers) > 0
 
+	// Tap 的静音策略在创建时固定。等旧采集退出再重建，避免同时挂载两个 Tap。
+	if n.captureActive && (!wantCapture || n.captureMuted != ar.MuteSource) {
+		n.captureCancel()
+	}
 	if wantCapture && !n.captureActive {
+		n.captureMuted = ar.MuteSource
 		cctx, cancel := context.WithCancel(n.audioCtx)
 		n.captureCancel = cancel
 		n.captureActive = true
@@ -1727,7 +1735,7 @@ func (n *Node) reconcileAudioLocked() {
 				t := n.routing.Audio.Target
 				p := n.peers[t]
 				n.mu.Unlock()
-				if p != nil {
+				if p != nil && cctx.Err() == nil {
 					p.queue.pushAudio(audio.Packet{
 						Seq:        seq,
 						SampleRate: audio.SampleRate,
@@ -1741,14 +1749,15 @@ func (n *Node) reconcileAudioLocked() {
 			}
 			n.mu.Lock()
 			n.captureActive = false
+			n.captureCancel = nil
+			if cctx.Err() != nil {
+				n.reconcileAudioLocked()
+			}
 			n.mu.Unlock()
 		}()
-	} else if !wantCapture && n.captureActive {
-		n.captureCancel()
-		n.captureCancel = nil
-		n.captureActive = false
 	}
 
+	n.syncMacStream(wantRender, ar)
 	if wantRender && !n.renderActive {
 		rctx, cancel := context.WithCancel(n.audioCtx)
 		n.renderCancel = cancel
@@ -1759,7 +1768,10 @@ func (n *Node) reconcileAudioLocked() {
 				n.logger.Printf("audio render: %v", err)
 			}
 			n.mu.Lock()
-			n.renderActive = false
+			if rctx.Err() == nil {
+				n.renderActive = false
+				n.syncMacStream(false, AudioRoute{})
+			}
 			n.mu.Unlock()
 		}()
 	} else if !wantRender && n.renderActive {
@@ -1772,6 +1784,7 @@ func (n *Node) reconcileAudioLocked() {
 
 func (n *Node) stopAudio() {
 	n.mu.Lock()
+	n.syncMacStream(false, AudioRoute{})
 	if n.captureCancel != nil {
 		n.captureCancel()
 		n.captureCancel = nil
