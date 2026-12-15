@@ -104,7 +104,14 @@ func CloneLayout(l share.Layout) share.Layout {
 	for k, v := range l.Screens {
 		screens[k] = v
 	}
-	return share.Layout{Primary: l.Primary, Screens: screens}
+	var rects map[string]share.ScreenRect
+	if len(l.Rects) > 0 {
+		rects = make(map[string]share.ScreenRect, len(l.Rects))
+		for k, v := range l.Rects {
+			rects[k] = v
+		}
+	}
+	return share.Layout{Primary: l.Primary, Screens: screens, Rects: rects}
 }
 
 func (lp LayoutPreset) Clone() LayoutPreset {

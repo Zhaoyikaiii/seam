@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"runtime"
 	"slices"
@@ -1448,8 +1449,7 @@ func (n *Node) handleKeyboardLocked(e protocol.Event) desktop.Decision {
 }
 
 func (n *Node) crossEdgeLocked(from string, rect protocol.Rect, point protocol.Point, local bool) desktop.Decision {
-	cell, ok := n.layout.Screens[from]
-	if !ok {
+	if _, ok := n.layout.Screens[from]; !ok {
 		return n.decisionLocked()
 	}
 	gap := 0
@@ -1466,9 +1466,8 @@ func (n *Node) crossEdgeLocked(from string, rect protocol.Rect, point protocol.P
 		if !hit {
 			continue
 		}
-		step := edgeSteps[i]
-		name := n.cells[share.Cell{Column: cell.Column + step.Column, Row: cell.Row + step.Row}]
-		if name == "" {
+		name, nextPos, ok := n.resolveEdgeNeighborLocked(from, i, rect, point)
+		if !ok {
 			continue
 		}
 		if name == n.localName {
@@ -1478,7 +1477,7 @@ func (n *Node) crossEdgeLocked(from string, rect protocol.Rect, point protocol.P
 			n.pointerFocus = n.localName
 			d := n.decisionLocked()
 			d.Warp = true
-			d.Point = edgePoint(i, rect, n.device.Bounds(), point)
+			d.Point = nextPos
 			n.broadcastFocusLocked()
 			n.notifyFocusLocked()
 			return d
@@ -1487,7 +1486,6 @@ func (n *Node) crossEdgeLocked(from string, rect protocol.Rect, point protocol.P
 		if p == nil {
 			continue
 		}
-		nextPos := edgePoint(i, rect, p.rect, point)
 		if local {
 			inset := protocol.Rect{
 				X: rect.X + min(4, (rect.W-1)/2),
@@ -1508,6 +1506,89 @@ func (n *Node) crossEdgeLocked(from string, rect protocol.Rect, point protocol.P
 		return n.decisionLocked()
 	}
 	return n.decisionLocked()
+}
+
+func (n *Node) resolveEdgeNeighborLocked(from string, edge int, fromBounds protocol.Rect, point protocol.Point) (string, protocol.Point, bool) {
+	if n.layout.HasCompleteRects() {
+		fromCanvas, ok := n.layout.Rects[from]
+		if !ok {
+			return "", protocol.Point{}, false
+		}
+		clamped := fromBounds.Clamp(point)
+		for cand, candCanvas := range n.layout.Rects {
+			if cand == from || fromCanvas.TouchingSide(candCanvas) != edge {
+				continue
+			}
+			var toBounds protocol.Rect
+			if cand == n.localName {
+				toBounds = n.device.Bounds()
+			} else if p := n.peers[cand]; p != nil {
+				toBounds = p.rect
+			} else {
+				continue
+			}
+			if edge == 0 || edge == 1 {
+				relY := float64(clamped.Y-fromBounds.Y) / float64(max(1, fromBounds.H-1))
+				canvasY := float64(fromCanvas.Y) + relY*float64(fromCanvas.H)
+				segMin := float64(max(fromCanvas.Y, candCanvas.Y))
+				segMax := float64(min(fromCanvas.Y+fromCanvas.H, candCanvas.Y+candCanvas.H))
+				if canvasY < segMin || canvasY > segMax {
+					continue
+				}
+				toRelY := (canvasY - float64(candCanvas.Y)) / float64(max(1, candCanvas.H))
+				if toRelY < 0 {
+					toRelY = 0
+				} else if toRelY > 1 {
+					toRelY = 1
+				}
+				ty := toBounds.Y + int(math.Round(toRelY*float64(max(0, toBounds.H-1))))
+				tx := toBounds.X + min(1, toBounds.W-1)
+				if edge == 0 {
+					tx = toBounds.X + max(toBounds.W-2, 0)
+				}
+				return cand, protocol.Point{X: tx, Y: ty}, true
+			}
+			relX := float64(clamped.X-fromBounds.X) / float64(max(1, fromBounds.W-1))
+			canvasX := float64(fromCanvas.X) + relX*float64(fromCanvas.W)
+			segMin := float64(max(fromCanvas.X, candCanvas.X))
+			segMax := float64(min(fromCanvas.X+fromCanvas.W, candCanvas.X+candCanvas.W))
+			if canvasX < segMin || canvasX > segMax {
+				continue
+			}
+			toRelX := (canvasX - float64(candCanvas.X)) / float64(max(1, candCanvas.W))
+			if toRelX < 0 {
+				toRelX = 0
+			} else if toRelX > 1 {
+				toRelX = 1
+			}
+			tx := toBounds.X + int(math.Round(toRelX*float64(max(0, toBounds.W-1))))
+			ty := toBounds.Y + min(1, toBounds.H-1)
+			if edge == 2 {
+				ty = toBounds.Y + max(toBounds.H-2, 0)
+			}
+			return cand, protocol.Point{X: tx, Y: ty}, true
+		}
+		return "", protocol.Point{}, false
+	}
+
+	cell, ok := n.layout.Screens[from]
+	if !ok {
+		return "", protocol.Point{}, false
+	}
+	step := edgeSteps[edge]
+	name := n.cells[share.Cell{Column: cell.Column + step.Column, Row: cell.Row + step.Row}]
+	if name == "" {
+		return "", protocol.Point{}, false
+	}
+	var toBounds protocol.Rect
+	if name == n.localName {
+		toBounds = n.device.Bounds()
+	} else if p := n.peers[name]; p != nil {
+		toBounds = p.rect
+	} else {
+		return "", protocol.Point{}, false
+	}
+	return name, edgePoint(edge, fromBounds, toBounds, point), true
 }
 
 func (n *Node) tryCrossRemoteLocked(peer *remotePeer, point protocol.Point) (desktop.Decision, bool) {

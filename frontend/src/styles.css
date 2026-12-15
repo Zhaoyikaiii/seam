@@ -294,12 +294,73 @@ kbd {
   place-items: center;
   flex: 1;
   min-height: 155px;
-  padding: 12px;
+  padding: 8px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background-color: var(--bg-canvas);
   background-image: radial-gradient(circle, rgba(255, 255, 255, 0.08) 1px, transparent 1px);
   background-size: 14px 14px;
+  overflow: hidden;
+}
+.mini-stage {
+  position: relative;
+  flex-shrink: 0;
+}
+.mini-shared-edge {
+  position: absolute;
+  z-index: 4;
+  border-radius: 99px;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(255, 99, 99, 0.65);
+  pointer-events: none;
+}
+.mini-prop-screen {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 3px 4px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1f1f22;
+  color: var(--ink);
+  text-align: center;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.mini-prop-screen.host {
+  background: #27272c;
+  border-color: rgba(255, 255, 255, 0.36);
+}
+.mini-prop-screen.online {
+  background: #1a2420;
+  border-color: var(--green-line);
+}
+.mini-prop-screen.host .mini-screen-icon { color: var(--ink); }
+.mini-prop-screen.online .mini-screen-icon { color: var(--green); }
+.mini-prop-screen strong {
+  max-width: 100%;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-prop-screen.tiny strong {
+  font-size: 8.5px;
+}
+.mini-prop-screen span {
+  max-width: 100%;
+  font-size: 8.5px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mini-grid {
   display: grid;
@@ -1373,6 +1434,194 @@ h2 {
 .board-caption.active { color: var(--ink); }
 .board-caption.active i { background: var(--accent); }
 .board-hint { font-size: 11px; color: var(--quiet); }
+
+.canvas-stage {
+  position: relative;
+  flex: 1;
+  min-height: 224px;
+  width: 100%;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.snap-guide {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+.snap-guide.y {
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed rgba(255, 195, 77, 0.65);
+}
+.snap-guide.x {
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed rgba(255, 195, 77, 0.65);
+}
+
+.shared-edge-bar {
+  position: absolute;
+  z-index: 6;
+  border-radius: 99px;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(255, 99, 99, 0.72);
+  pointer-events: none;
+}
+
+.prop-screen {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1f1f22;
+  color: var(--ink);
+  text-align: left;
+  user-select: none;
+  touch-action: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.36);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.prop-screen.compact {
+  padding: 4px 6px;
+}
+.prop-screen.tiny {
+  padding: 3px 5px;
+}
+.prop-screen:hover:not(.dragging) {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: #252529;
+}
+.prop-screen.movable { cursor: grab; }
+.prop-screen.host-screen {
+  background: #252529;
+  border-color: rgba(255, 255, 255, 0.26);
+}
+.prop-screen.online:not(.host-screen) {
+  background: #1a2420;
+  border-color: rgba(61, 214, 140, 0.36);
+}
+.prop-screen.selected {
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.prop-screen[data-focus] {
+  box-shadow: inset 0 2px 0 var(--accent), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.prop-screen.dragging {
+  z-index: 10;
+  cursor: grabbing;
+  border-color: rgba(255, 195, 77, 0.85);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+}
+.prop-screen.host-screen .screen-top { color: var(--ink); }
+.prop-screen.host-screen .screen-presence-dot { background: rgba(255, 255, 255, 0.78); }
+.prop-screen.online .screen-presence-dot { background: var(--green); }
+.prop-screen[data-focus] .screen-presence-dot { background: var(--accent); }
+.screen-res {
+  font-size: 9.5px;
+  font-family: var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-tag {
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 99px;
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--green);
+  background: rgba(61, 214, 140, 0.12);
+  border: 1px solid rgba(61, 214, 140, 0.28);
+}
+
+.res-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.res-chip {
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.res-chip:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--ink);
+}
+.res-chip.active {
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--ink);
+}
+
+.relation-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.icon-button.nudge.active {
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+}
+
+.align-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.align-chip {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.align-chip:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--ink);
+}
+.align-chip.active {
+  border-color: rgba(255, 99, 99, 0.5);
+  background: rgba(255, 99, 99, 0.14);
+  color: var(--ink);
+}
 
 .board-scroll {
   flex: 1;

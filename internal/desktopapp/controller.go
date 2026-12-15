@@ -234,6 +234,10 @@ func (c *Controller) startBackground() {
 		OS: runtime.GOOS, Width: bounds.W, Height: bounds.H,
 		AudioCapture: caps.Capture, AudioRender: caps.Render, Protocol: matrix.ProtocolVersion,
 	}
+	if c.syncDeviceResolutionLocked(localName, bounds.W, bounds.H) {
+		_ = saveConfig(c.dir, c.config)
+		cfg = c.config.clone()
+	}
 	logger := log.New(logSink{c}, "", 0)
 	node := matrix.NewNode(matrix.Options{
 		LocalName:      localName,
@@ -917,12 +921,56 @@ func Shutdown(c *Controller) {
 
 func (c *Controller) onPeer(p matrix.PeerInfo) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	var (
+		updatedLayout  share.Layout
+		updatedPresets []matrix.LayoutPreset
+		needPush       bool
+		node           = c.node
+	)
 	if p.Connected {
 		c.record("success", fmt.Sprintf("%s (%s) 已互联", p.Name, p.OS))
+		if p.Width > 0 && p.Height > 0 && c.syncDeviceResolutionLocked(p.Name, p.Width, p.Height) {
+			_ = saveConfig(c.dir, c.config)
+			updatedLayout = matrix.CloneLayout(c.config.Layout)
+			updatedPresets = cloneLayoutPresets(c.config.LayoutPresets)
+			needPush = true
+		}
 	} else {
 		c.record("info", p.Name+" 已断开")
 	}
+	c.mu.Unlock()
+	if needPush && node != nil {
+		node.SetLayoutPresets(updatedPresets)
+		node.UpdateLayout(updatedLayout)
+	}
+}
+
+func (c *Controller) syncDeviceResolutionLocked(name string, w, h int) bool {
+	if name == "" || w <= 0 || h <= 0 {
+		return false
+	}
+	sizes := map[string][2]int{name: {w, h}}
+	changed := false
+	if _, ok := c.config.Layout.Screens[name]; ok {
+		prev, had := c.config.Layout.Rects[name]
+		if !c.config.Layout.HasCompleteRects() || !had || prev.W != w || prev.H != h {
+			c.config.Layout.Rects = c.config.Layout.ResolveRects(sizes)
+			c.status.Layout = matrix.CloneLayout(c.config.Layout)
+			changed = true
+		}
+	}
+	for i := range c.config.LayoutPresets {
+		lp := &c.config.LayoutPresets[i]
+		if _, ok := lp.Layout.Screens[name]; !ok {
+			continue
+		}
+		prev, had := lp.Layout.Rects[name]
+		if !lp.Layout.HasCompleteRects() || !had || prev.W != w || prev.H != h {
+			lp.Layout.Rects = lp.Layout.ResolveRects(sizes)
+			changed = true
+		}
+	}
+	return changed
 }
 
 func (c *Controller) onRouting(r matrix.RoutingState, ptrFocus, keyFocus string) {

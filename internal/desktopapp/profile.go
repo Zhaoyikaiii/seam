@@ -100,6 +100,14 @@ func (cfg *Config) ensureScreenInLayout(name string) bool {
 					cfg.Layout.Screens = make(map[string]share.Cell)
 				}
 				cfg.Layout.Screens[name] = candidate
+				if len(cfg.Layout.Rects) > 0 {
+					sizes := make(map[string][2]int, len(cfg.Layout.Rects))
+					for k, r := range cfg.Layout.Rects {
+						sizes[k] = [2]int{r.W, r.H}
+					}
+					cfg.Layout.Rects = nil
+					cfg.Layout.Rects = cfg.Layout.ResolveRects(sizes)
+				}
 				return true
 			}
 		}
@@ -184,7 +192,7 @@ func (cfg *Config) clean() error {
 
 func (cfg Config) clone() Config {
 	out := cfg
-	out.Layout.Screens = maps.Clone(cfg.Layout.Screens)
+	out.Layout = matrix.CloneLayout(cfg.Layout)
 	out.LayoutPresets = cloneLayoutPresets(cfg.LayoutPresets)
 	out.TrustedPeers = maps.Clone(cfg.TrustedPeers)
 	out.Routing = cfg.Routing.Clone()

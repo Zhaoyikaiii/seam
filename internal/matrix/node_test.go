@@ -712,6 +712,74 @@ func TestLiveLayoutPresetSwitchSyncsToPeer(t *testing.T) {
 	<-srvDone
 }
 
+func TestProportionalScreenRectsEdgeCrossing(t *testing.T) {
+	// 4K PC (3840x2160) on left + 2K Mac (2560x1440) on right, bottom-aligned (Y=720..2160).
+	pcBounds := protocol.Rect{X: 0, Y: 0, W: 3840, H: 2160}
+	macBounds := protocol.Rect{X: 0, Y: 0, W: 2560, H: 1440}
+	layout := share.Layout{
+		Primary: "pc",
+		Screens: map[string]share.Cell{
+			"pc":  {Column: 0, Row: 0},
+			"mac": {Column: 1, Row: 0},
+		},
+		Rects: map[string]share.ScreenRect{
+			"pc":  {X: 0, Y: 0, W: 3840, H: 2160},
+			"mac": {X: 3840, Y: 720, W: 2560, H: 1440},
+		},
+	}
+	if err := layout.Validate(); err != nil {
+		t.Fatalf("layout.Validate failed: %v", err)
+	}
+
+	dev := newFakeDesktop()
+	dev.bounds = pcBounds
+	node := NewNode(Options{
+		LocalName: "pc",
+		Layout:    layout,
+		Routing:   DefaultRouting("pc", "mac"),
+		Device:    dev,
+	})
+	node.peers["mac"] = &remotePeer{
+		info:  PeerInfo{Name: "mac", Connected: true},
+		rect:  macBounds,
+		queue: newPeerQueue(),
+	}
+
+	// 1. Hitting PC's right edge at Y=300 (above Mac's Y=720) must NOT cross!
+	dTop := node.handleInput(protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 3839, Y: 300}})
+	if dTop.CapturePointer || node.Snapshot().PointerFocus != "pc" {
+		t.Fatalf("expected non-touching top-right of 4K screen to block crossing, got decision=%+v focus=%s", dTop, node.Snapshot().PointerFocus)
+	}
+
+	// 2. Hitting PC's right edge at Y=1440 (exact vertical middle of Mac's 720..2160 span) MUST cross to Mac's Y≈720!
+	dMid := node.handleInput(protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 3839, Y: 1440}})
+	if !dMid.CapturePointer || node.Snapshot().PointerFocus != "mac" {
+		t.Fatalf("expected shared segment at Y=1440 to cross to mac, got decision=%+v focus=%s", dMid, node.Snapshot().PointerFocus)
+	}
+	if node.pointerPos.X != 1 || node.pointerPos.Y < 718 || node.pointerPos.Y > 722 {
+		t.Fatalf("expected proportional landing near (1, 720) on 2K mac, got %+v", node.pointerPos)
+	}
+
+	// 3. Crossing back left from Mac's top-left (0, 0) MUST land near PC's (3838, 720)!
+	node.pointerPos = protocol.Point{X: 1, Y: 0}
+	dBack := node.handleInput(protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: -5, Y: 0}})
+	if !dBack.Warp || node.Snapshot().PointerFocus != "pc" {
+		t.Fatalf("expected crossing back left from mac to pc, got decision=%+v focus=%s", dBack, node.Snapshot().PointerFocus)
+	}
+	if dBack.Point.X != 3838 || dBack.Point.Y < 718 || dBack.Point.Y > 722 {
+		t.Fatalf("expected return landing near (3838, 720) on 4K pc, got %+v", dBack.Point)
+	}
+
+	// 4. Verify ResolveRects preserves bottom-alignment when Mac's resolution changes to 1920x1080!
+	resized := layout.ResolveRects(map[string][2]int{
+		"pc":  {3840, 2160},
+		"mac": {1920, 1080},
+	})
+	if got := resized["mac"]; got.X != 3840 || got.Y != 1080 || got.W != 1920 || got.H != 1080 {
+		t.Fatalf("expected bottom-aligned 1080p rect at (3840, 1080, 1920, 1080), got %+v", got)
+	}
+}
+
 func waitEvent(t *testing.T, ctx context.Context, ch <-chan protocol.Event, match func(protocol.Event) bool) protocol.Event {
 	t.Helper()
 	for {

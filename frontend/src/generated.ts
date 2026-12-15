@@ -94,6 +94,7 @@ export interface Keymap {
 export interface Layout {
   primary: string;
   screens: Record<string, Cell>;
+  rects?: Record<string, ScreenRect>;
 }
 
 export interface LayoutPreset {
@@ -151,6 +152,13 @@ export interface RoutingState {
   audio: AudioRoute;
   presetId: string;
   revision: number;
+}
+
+export interface ScreenRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface Status {

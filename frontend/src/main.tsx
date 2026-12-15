@@ -9,7 +9,7 @@ import {
 import "./styles.css";
 import {
   Controller, Panel, events,
-  type Cell, type Config, type KeyBinding, type Keymap, type Layout, type LayoutPreset, type Preset, type RoutingState, type Status, type Workspace,
+  type Cell, type Config, type KeyBinding, type Keymap, type Layout, type LayoutPreset, type Preset, type RoutingState, type ScreenRect, type Status, type Workspace,
 } from "./generated";
 import { Board } from "./Board";
 import { Brand, CommandPalette, Keys, type Command } from "./CommandPalette";
@@ -17,9 +17,13 @@ import { DevicesView } from "./DevicesView";
 import { I18nProvider, useI18n } from "./i18n";
 import { KeymapEditor, describeBindingAction, formatBindingKeys } from "./KeymapEditor";
 import { formatChordText, isMacOS, primaryModKey } from "./keys";
-import { MiniLayoutPreview, describeRelativeDirection } from "./LayoutPreview";
+import { MiniLayoutPreview, describeRectRelation } from "./LayoutPreview";
 import { RoutingMatrix, formatRouteTarget } from "./RoutingMatrix";
-import { addCell, availableCell, directions, moveScreen, validateLayout, validateName } from "./layout";
+import {
+  applyScreenRect, availableCell, getScreenRelation, placeScreenSideAlign,
+  resolveLayoutRectsForStatus, updateScreenResolution, validateLayout, validateName,
+  type EdgeAlign, type EdgeSide,
+} from "./layout";
 
 type Tab = "commands" | "routing" | "keymap" | "layout" | "connection" | "activity";
 const tabDefs = [
@@ -30,7 +34,6 @@ const tabDefs = [
   { id: "activity", titleKey: "tab.activity", icon: ListChecks },
 ] as const;
 
-const moveIcons = [ArrowRight, ArrowLeft, ArrowUp, ArrowDown];
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function bindingIcon(action: string) {
@@ -365,10 +368,11 @@ function App() {
         return "";
       }
       const id = `layout-${Date.now()}`;
+      const snapshotRects = resolveLayoutRectsForStatus(layout, status);
       const created: LayoutPreset = {
         id,
         name: trimmed,
-        layout: { primary: layout.primary, screens: { ...layout.screens } },
+        layout: { primary: layout.primary, screens: { ...layout.screens }, rects: snapshotRects },
       };
       await persistLayoutPresets([...layoutPresets, created], id);
       setLayoutPresetModal(null);
@@ -383,8 +387,11 @@ function App() {
     const target = layoutPresets.find((lp) => lp.id === id);
     if (!target) return;
     try {
+      const snapshotRects = resolveLayoutRectsForStatus(layout, status);
       const next = layoutPresets.map((lp) =>
-        lp.id === id ? { ...lp, layout: { primary: layout.primary, screens: { ...layout.screens } } } : lp
+        lp.id === id
+          ? { ...lp, layout: { primary: layout.primary, screens: { ...layout.screens }, rects: snapshotRects } }
+          : lp
       );
       await persistLayoutPresets(next, id);
       notify(t("toast.updatedLayout", { name: target.name }));
@@ -505,9 +512,16 @@ function App() {
 
   function updateLayout(next: Layout) { edit({ layout: next }); }
 
-  function move(name: string, to: Cell) {
-    try { updateLayout(moveScreen(layout, name, to)); }
-    catch (error) { notify(errorText(error), true); }
+  function moveRect(name: string, rect: ScreenRect) {
+    updateLayout(applyScreenRect(layout, status, name, rect));
+  }
+
+  function alignScreen(name: string, side: EdgeSide, align: EdgeAlign) {
+    updateLayout(placeScreenSideAlign(layout, status, name, side, align));
+  }
+
+  function resizeScreen(name: string, w: number, h: number) {
+    updateLayout(updateScreenResolution(layout, status, name, w, h));
   }
 
   function rename(name: string, raw: string): string {
@@ -515,8 +529,11 @@ function App() {
     const issue = validateName(layout, value, name);
     if (issue || value === name) return issue;
     const screens = Object.fromEntries(Object.entries(layout.screens).map(([key, cell]) => [key === name ? value : key, cell]));
+    const rects = layout.rects
+      ? Object.fromEntries(Object.entries(layout.rects).map(([key, rect]) => [key === name ? value : key, rect]))
+      : undefined;
     edit({
-      layout: { primary: layout.primary === name ? value : layout.primary, screens },
+      layout: { primary: layout.primary === name ? value : layout.primary, screens, rects },
       name: draft?.name === name ? value : draft?.name,
     });
     select(value);
@@ -530,10 +547,15 @@ function App() {
   }
 
   function add(name: string, cell: Cell) {
-    const next = { ...layout, screens: { ...layout.screens, [name]: cell } };
-    const error = validateLayout(next);
+    const nextBase: Layout = { primary: layout.primary, screens: { ...layout.screens, [name]: cell } };
+    const error = validateLayout(nextBase);
     if (error) return error;
-    updateLayout(next);
+    const prevRects = resolveLayoutRectsForStatus(layout, status);
+    const nextRects = resolveLayoutRectsForStatus(
+      { ...nextBase, rects: prevRects },
+      status,
+    );
+    updateLayout({ ...nextBase, rects: nextRects });
     select(name);
     setAdding(undefined);
     return "";
@@ -541,11 +563,14 @@ function App() {
 
   function remove(name: string) {
     const { [name]: _removed, ...screens } = layout.screens;
-    const next = { ...layout, screens };
-    const error = validateLayout(next);
+    const nextBase: Layout = { primary: layout.primary, screens };
+    const error = validateLayout(nextBase);
     setRemoving(undefined);
     if (error) return notify(error, true);
-    updateLayout(next);
+    const prevRects = resolveLayoutRectsForStatus(layout, status);
+    const { [name]: _removedRect, ...restRects } = prevRects;
+    const nextRects = resolveLayoutRectsForStatus({ ...nextBase, rects: restRects }, status);
+    updateLayout({ ...nextBase, rects: nextRects });
     select(layout.primary);
   }
 
@@ -613,6 +638,7 @@ function App() {
           title={matchedLayout.name}
           layout={matchedLayout.layout}
           localName={localName}
+          local={status.local}
           peers={status.peers ?? {}}
           active={isActiveLayout}
         />
@@ -632,9 +658,11 @@ function App() {
     .filter((lp) => !pinnedLayoutIds.has(lp.id))
     .map((lp) => {
       const origin = lp.layout.screens[lp.layout.primary] ?? { column: 0, row: 0 };
+      const lpRects = resolveLayoutRectsForStatus(lp.layout, status);
+      const primaryRect = lpRects[lp.layout.primary];
       const summaryDirs = Object.entries(lp.layout.screens)
         .filter(([name]) => name !== lp.layout.primary)
-        .map(([name, c]) => `${name} (${describeRelativeDirection(c.column - origin.column, c.row - origin.row, t)})`)
+        .map(([name, c]) => `${name} (${describeRectRelation(primaryRect, lpRects[name], c.column - origin.column, c.row - origin.row, t)})`)
         .join(" · ");
       const bound = keymap.bindings.find((b) => b.action === "apply_layout" && b.target === lp.id);
       const keys = bound ? formatBindingKeys(bound, keymap.leader, mac) : [];
@@ -654,6 +682,7 @@ function App() {
             title={lp.name}
             layout={lp.layout}
             localName={localName}
+            local={status.local}
             peers={status.peers ?? {}}
             active={isActive}
           />
@@ -1045,8 +1074,7 @@ function App() {
                         selected={focused}
                         locked={false}
                         onSelect={select}
-                        onMove={move}
-                        onAdd={addAt}
+                        onMoveRect={moveRect}
                       />
                       <div className="canvas-footer">
                         <div className="legend">
@@ -1065,7 +1093,8 @@ function App() {
                         layout={layout}
                         status={status}
                         locked={false}
-                        onMove={move}
+                        onAlign={alignScreen}
+                        onResize={resizeScreen}
                         onRename={rename}
                         onRemove={() => setRemoving(focused)}
                       />
@@ -1252,15 +1281,43 @@ function App() {
   );
 }
 
-function Inspector({ name, layout, status, locked, onMove, onRename, onRemove }: {
-  name: string; layout: Layout; status: Status; locked: boolean;
-  onMove: (name: string, cell: Cell) => void; onRename: (name: string, raw: string) => string; onRemove: () => void;
+const RESOLUTION_PRESETS = [
+  { label: "4K", w: 3840, h: 2160 },
+  { label: "2K", w: 2560, h: 1440 },
+  { label: "1080p", w: 1920, h: 1080 },
+  { label: "Mac 14\"", w: 1512, h: 982 },
+] as const;
+
+const SIDE_BUTTONS: Array<{ side: EdgeSide; icon: typeof ArrowRight; labelKey: "layout.dir.left" | "layout.dir.right" | "layout.dir.up" | "layout.dir.down" }> = [
+  { side: "left", icon: ArrowLeft, labelKey: "layout.dir.left" },
+  { side: "right", icon: ArrowRight, labelKey: "layout.dir.right" },
+  { side: "top", icon: ArrowUp, labelKey: "layout.dir.up" },
+  { side: "bottom", icon: ArrowDown, labelKey: "layout.dir.down" },
+];
+
+function Inspector({ name, layout, status, locked, onAlign, onResize, onRename, onRemove }: {
+  name: string;
+  layout: Layout;
+  status: Status;
+  locked: boolean;
+  onAlign: (name: string, side: EdgeSide, align: EdgeAlign) => void;
+  onResize: (name: string, w: number, h: number) => void;
+  onRename: (name: string, raw: string) => string;
+  onRemove: () => void;
 }) {
   const { t } = useI18n();
   const local = name === layout.primary;
   const device = local ? status.local : status.peers?.[name];
+  const rects = resolveLayoutRectsForStatus(layout, status);
+  const primaryRect = rects[layout.primary];
+  const rect = rects[name];
   const position = layout.screens[name];
   const origin = layout.screens[layout.primary];
+  const relation = !local && primaryRect && rect ? getScreenRelation(primaryRect, rect) : null;
+  const activeSide: EdgeSide = relation?.side ?? "right";
+  const activeAlign: EdgeAlign = relation && relation.align !== "custom" ? relation.align : "center";
+  const horiz = activeSide === "left" || activeSide === "right";
+  const liveDetected = Boolean(device && device.width > 0 && device.height > 0);
   const [value, setValue] = useState(name);
   const [error, setError] = useState("");
   const Icon = local ? Monitor : Laptop;
@@ -1302,38 +1359,80 @@ function Inspector({ name, layout, status, locked, onMove, onRename, onRemove }:
       </form>
 
       <div className="meta-section">
-        <div className="meta-row">
-          <span className="meta-label">{t("layout.position")}</span>
-          <div className="coordinates">
-            <span>{t("layout.col")} <b>{position.column - origin.column}</b></span>
-            <span>{t("layout.row")} <b>{position.row - origin.row}</b></span>
-          </div>
+        <div className="meta-row resolution-row">
+          <span className="meta-label">
+            {t("layout.resolution")}
+            {liveDetected && <em className="live-tag">{t("layout.resLive")}</em>}
+          </span>
+          <b>{rect ? `${rect.w} × ${rect.h}` : "—"}</b>
         </div>
+        {!liveDetected && (
+          <div className="res-preset-row" aria-label={t("layout.resPreset")}>
+            {RESOLUTION_PRESETS.map((rp) => (
+              <button
+                key={rp.label}
+                type="button"
+                className={`res-chip ${rect && rect.w === rp.w && rect.h === rp.h ? "active" : ""}`}
+                disabled={locked}
+                onClick={() => onResize(name, rp.w, rp.h)}
+                title={`${rp.w} × ${rp.h}`}
+              >
+                {rp.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {!local && (
-          <div className="nudge-row" aria-label={t("layout.position")}>
-            {directions.map((direction, index) => {
-              const Move = moveIcons[index];
-              return (
+          <>
+            <div className="meta-row">
+              <span className="meta-label">{t("layout.position")}</span>
+              <span className="relation-badge">
+                {describeRectRelation(
+                  primaryRect,
+                  rect,
+                  position.column - origin.column,
+                  position.row - origin.row,
+                  t,
+                )}
+              </span>
+            </div>
+            <div className="nudge-row" aria-label={t("layout.position")}>
+              {SIDE_BUTTONS.map(({ side, icon: Move, labelKey }) => (
                 <button
-                  key={direction.label}
+                  key={side}
                   type="button"
-                  className="icon-button nudge"
+                  className={`icon-button nudge ${activeSide === side ? "active" : ""}`}
                   disabled={locked}
-                  onClick={() => onMove(name, addCell(position, direction))}
-                  title={direction.label}
-                  aria-label={direction.label}
+                  onClick={() => onAlign(name, side, activeAlign)}
+                  title={t(labelKey)}
+                  aria-label={t(labelKey)}
                 >
                   <Move size={13} />
                 </button>
-              );
-            })}
-          </div>
-        )}
-        {device?.width > 0 && (
-          <div className="meta-row resolution-row">
-            <span className="meta-label">{t("layout.resolution")}</span>
-            <b>{device.width} × {device.height}</b>
-          </div>
+              ))}
+            </div>
+            <div className="align-row" aria-label={t("layout.alignment")}>
+              {(["start", "center", "end"] as const).map((a) => {
+                const label = a === "start"
+                  ? t(horiz ? "layout.alignTop" : "layout.alignLeft")
+                  : a === "end"
+                    ? t(horiz ? "layout.alignBottom" : "layout.alignRight")
+                    : t("layout.alignCenter");
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    className={`align-chip ${relation?.align === a ? "active" : ""}`}
+                    disabled={locked}
+                    onClick={() => onAlign(name, activeSide, a)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
 
