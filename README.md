@@ -15,7 +15,9 @@
 Seam lets you share a keyboard and mouse across Windows, macOS, and Linux (X11) over a local network. You can also share trackpad gestures and audio. On the Mac, [WinKeys](#windows-shortcuts-on-a-mac) translates familiar shortcuts like `Alt+Tab` for switching apps. The [shared clipboard](#shared-clipboard) syncs text and images both ways between Windows and Mac.
 
 > [!NOTE]
-> **Tested on a Windows laptop and a Mac mini.** Most everyday shortcuts and cross-device tasks worked as expected. Some apps handle shortcuts differently, and Windows can intercept certain key combinations before they reach the Mac.
+> **Windows ↔ macOS** — We tested Seam on a Windows laptop paired with a Mac mini. Most everyday shortcuts and cross-device tasks worked as expected.
+>
+> **Windows ↔ Linux (X11)** — We haven't tested this pairing on real hardware yet.
 
 <details>
 <summary>中文简介 · 在 Windows 和 Mac 之间沿用同一套快捷键</summary>
@@ -24,7 +26,9 @@ Seam lets you share a keyboard and mouse across Windows, macOS, and Linux (X11) 
 
 切换应用时，两边都用 `Alt+Tab`。想找应用或文件，单按 `Win` 就能在 Windows 上打开开始菜单，在 Mac 上打开聚焦搜索。
 
-**已在 Windows 笔记本和 Mac mini 之间进行实机测试，大部分常用快捷键和跨屏操作都能正常使用。** 个别应用有自己的快捷键设置，部分组合键也可能被 Windows 提前拦截。
+**已在 Windows 笔记本和 Mac mini 之间进行实机测试。** 大部分常用快捷键和跨屏操作都能正常使用。
+
+**Windows 与 Linux（X11）之间的互联尚未进行实机测试。**
 
 在 Seam 命令面板搜索「WinKeys」，即可在 Mac 上[逐项配置快捷键](cmd/winkeys/README.md)。默认只转换 Seam 转发的按键。
 
@@ -103,11 +107,31 @@ Download from [GitHub Releases](https://github.com/Zhaoyikaiii/seam/releases/lat
 - Global toggle via **`Ctrl + Alt + Space`** (Windows / Linux) or **`⌘ + ⌥ + Space`** (macOS) — customizable in **Keymap**, with instant keyboard navigation across views via **`Tab` / `Shift + Tab`** and **`Ctrl + 1`–`5`** / **`⌘ + 1`–`5`**.
 - Built-in **English / Chinese (`EN / 中`)** switching located in the settings footer or searchable directly inside the command palette.
 
+<details>
+<summary>中文介绍 · 用键盘操作命令面板</summary>
+
+在 Windows 或 Linux 上按 `Ctrl + Alt + 空格`，在 Mac 上按 `⌘ + ⌥ + 空格`，即可呼出 Seam。输入设备名或功能名，用方向键选择，按 `Enter` 执行。比如，输入 `WinKeys` 就能找到 Mac 的快捷键设置。
+
+用 `Tab` 和 `Shift + Tab` 切换页面。在「快捷键」里可以更改唤起组合键，点击面板底部的 `EN / 中` 可以切换界面语言。在 Windows 和 Mac 上还可以搜索「检查更新」，查看新版本。
+
+</details>
+
 ### Zero-Config LAN Discovery & 1-Click Pairing
 - Automatically starts an mTLS listener (default port `24800`, with automatic fallback if occupied) and UDP LAN discovery (multicast + subnet broadcast) on launch—no manual Host/Client roles, IP entry, or 64-character fingerprint copying required.
 - Click **Connect** on any discovered nearby device (or trigger it directly from the command palette); the remote computer displays an incoming approval banner with a matching **6-digit verification code**.
 - Clicking **Accept & Link** pins the mTLS certificate fingerprint on both sides, adds the real device and its live resolution to the screen layout automatically, and opens a live bidirectional encrypted link.
 - Includes a collapsible manual `IP:Port` connection fallback for cross-subnet or broadcast-restricted networks.
+
+<details>
+<summary>中文介绍 · 在局域网内发现并配对电脑</summary>
+
+1. 在两台电脑上打开 Seam。在「附近设备」中找到另一台电脑，点击「发起连接」。
+2. 核对两端显示的 6 位验证码。确认一致后，在另一台电脑上点击「接受并互联」。
+3. Seam 会建立双向加密连接，并把对方的屏幕和分辨率加入布局。下次可直接选择「一键重连」。
+
+如果列表里没有对方，可以手动输入对方的 `IP:端口`。默认端口是 `24800`，如被占用，请以对方界面显示的端口为准。
+
+</details>
 
 ### Flexible Pointer, Keyboard, Touchpad Gestures & Audio Routing
 - **Pointer (Mouse / Trackpad)**: With **Any Device** selected on updated Windows and macOS peers, the first mouse or trackpad you move chooses the active screen. Switch devices and the cursor continues from its last position. During continuous movement the active device keeps control until it pauses for 60 ms. Dragging keeps control until button release. You can also choose one source or lock the pointer to a screen. Older peers retain their original edge-crossing behavior.
@@ -118,16 +142,54 @@ Download from [GitHub Releases](https://github.com/Zhaoyikaiii/seam/releases/lat
 - **Built-in Tag-Based Self-Updater**: Checks GitHub release tags without API rate limits, verifies `SHA256SUMS.txt`, and supports 1-click latest or custom-tag in-place updates on macOS & Windows.
 - **Saved Profiles**: Save pointer, keyboard, and audio combinations as named profiles and switch live without disconnecting.
 
+<details>
+<summary>中文介绍 · 分别设置鼠标、键盘、触控板和声音</summary>
+
+可以用 Windows 笔记本的键盘和 Mac 的触控板操作两台电脑，再把声音集中到一副耳机里。在「路由与配置」中分别设置各项即可。
+
+- 将指针来源设为「**任意设备**」，换用另一台电脑的鼠标或触控板时，指针会从原来的位置继续移动。拖拽时，控制权会保留到松开按键。
+- 将键盘目标设为「**跟随指针**」，鼠标移到哪块屏幕，键盘就控制哪台电脑。也可以固定在某台电脑上。
+- **三指和四指滑动**跟随指针所在的屏幕，共用一套方向设置。关闭滑动转发后，双指滚动仍可使用。
+- 在「**声音汇聚输出**」中选择接有耳机或音箱的电脑。如果听到两边同时播放，可以开启「防回声静音」。
+
+把常用组合存为配置方案后，就能从命令面板直接切换，无需断开连接。
+
+</details>
+
 ### Leader Key Sequences & Custom Commands
 - Configure any **Leader key** (defaults to `Ctrl + Alt + L` on Windows / Linux and `⌘ + ⌥ + L` on macOS, customizable via the built-in key recorder) and timeout.
 - Bind arbitrary multi-key Leader sequences (e.g. `Leader m r`, `Leader a l`, `Leader a t`) or direct global hotkeys to routing actions, saved profiles, or screen layouts.
 - Reorder and pin custom commands to control their exact order in the command palette, with a live **Which-Key HUD** showing available follow-up keys during Leader mode.
 - **`Ctrl + Alt + F12`** / **`⌘ + ⌥ + F12`** always reclaims full local control immediately.
 
+<details>
+<summary>中文介绍 · 用前导键执行常用命令</summary>
+
+先按下并松开前导键，再依次按字母。Windows 和 Linux 默认用 `Ctrl + Alt + L`，Mac 默认用 `⌘ + ⌥ + L`。面板会提示接下来可以按哪些键。
+
+| 按下前导键后 | 默认操作 |
+| --- | --- |
+| `M` → `A` | 允许任意设备的鼠标或触控板跨屏操作 |
+| `A` → `L` | 将声音汇聚到本机 |
+| `A` → `T` | 开启或关闭声音汇聚 |
+
+在「快捷键」里可以修改按键顺序和等待时间，也可以给常用配置方案或屏幕布局绑定一个组合键。
+
+</details>
+
 ### Proportional Screen Layout & Live Preview
 - Arrange displays proportionally to their real resolutions (e.g. 4K next to 2K or 1080p) by dragging smoothly along edges with magnetic Top / Center / Bottom alignment guides in the **Layout** tab.
 - Edge crossing only triggers along the actual touching edge segment with 1:1 coordinate mapping, and layout updates sync live across connected peers (`MLAY`).
 - Selecting any saved layout in the command palette displays a proportional split-pane topology preview with highlighted crossing edges before switching with **`Enter`**.
+
+<details>
+<summary>中文介绍 · 按桌面上的实际位置排列屏幕</summary>
+
+如果 Mac 显示器在笔记本上方，就在「屏幕布局」中把 Mac 拖到笔记本上方，让两块屏幕的边缘相接。指针只会从相接的那段边缘跨屏。两块屏幕宽度不同时，可以调整对齐位置，让指针从预期的位置进入另一块屏幕。
+
+点击「存为常用位置」保存排列。以后在命令面板中选中布局即可预览跨屏位置，按 `Enter` 应用。
+
+</details>
 
 ## Shortcuts
 
@@ -144,6 +206,22 @@ These shortcuts control Seam itself. The panel shows the shortcuts for your oper
 | `Ctrl + K` | `⌘ + K` | Focus or return to command search |
 | `Ctrl + S` | `⌘ + S` | Save layout or configuration changes |
 | `Esc` | `Esc` | Clear search, return to command palette, or hide panel |
+
+<details>
+<summary>中文介绍 · 操作 Seam 和收回本机控制权</summary>
+
+| 操作 | Windows / Linux | macOS |
+| --- | --- | --- |
+| 呼出或隐藏命令面板 | `Ctrl + Alt + 空格` | `⌘ + ⌥ + 空格` |
+| 进入前导键模式 | `Ctrl + Alt + L` | `⌘ + ⌥ + L` |
+| **立即收回本机键鼠控制权** | `Ctrl + Alt + F12` | `⌘ + ⌥ + F12` |
+| 跳转到指定页面 | `Ctrl + 1` 至 `5` | `⌘ + 1` 至 `5` |
+| 返回命令搜索 | `Ctrl + K` | `⌘ + K` |
+| 保存布局或配置 | `Ctrl + S` | `⌘ + S` |
+
+数字 1 到 5 依次对应「路由与配置」「快捷键」「屏幕布局」「附近设备」和「日志」。
+
+</details>
 
 ### Windows shortcuts on a Mac
 
@@ -168,15 +246,39 @@ You can toggle shortcuts individually, include the Mac’s own keyboard, or turn
 
 To use Stage Manager instead, select it as the tap action in WinKeys. If Control Center is unavailable, assign **Control + Option + Command + S** to Stage Manager in macOS Keyboard Shortcuts and select the custom shortcut in WinKeys.
 
-Shortcut behavior depends on the active app. In supported terminals, WinKeys preserves `Ctrl+C` for interrupt and maps `Ctrl+Shift+C` to copy by default.
+Some apps handle shortcuts differently, and Windows can intercept certain key combinations before they reach the Mac. In supported terminals, WinKeys preserves `Ctrl+C` for interrupt and maps `Ctrl+Shift+C` to copy by default.
 
 For older builds without WinKeys, the legacy setting in `settings.json` is `"macShortcuts": { "enabled": true, "winTap": "stage_manager" }` inside `keymap`. Other legacy tap values are `"mission_control"` and `"none"`.
+
+<details>
+<summary>中文介绍 · 在 Mac 上使用 Windows 快捷键</summary>
+
+WinKeys 内置于 Mac 版 Seam。在 Mac「系统设置 → 隐私与安全性 → 辅助功能」中允许 Seam 即可。如果之前安装过独立版 WinKeys，请先退出独立版。
+
+两台电脑互联后，在任一端的 Seam 命令面板搜索 `WinKeys`，即可在 Mac 上打开[快捷键清单](cmd/winkeys/README.md)。79 项规则可以逐项勾选，修改后立即生效并自动保存。默认只转换 Seam 转发的按键，勾选「包括本机键盘」后也会转换直接连接到 Mac 的键盘输入。
+
+- 单按 `Win` 默认打开聚焦搜索。想切换台前调度，可在「窗口管理」中修改单按动作。
+- 按住 `Alt` 连按 `Tab` 切换应用，松开 `Alt` 确认选择。加上 `Shift` 可以反向切换。
+- `Win + 空格` 切换输入法，`Win + Tab` 打开调度中心，`Win + Shift + S` 截取选定区域到剪贴板。
+
+部分组合键可能被 Windows 提前拦截，个别应用也有自己的快捷键。在支持的终端里，`Ctrl+C` 默认保留中断功能，复制请用 `Ctrl+Shift+C`。
+
+</details>
 
 ## Shared Clipboard
 
 Enable **Shared Clipboard** on both computers. With one connected Windows or macOS peer running this version, new text and images sync in both directions over the paired connection, even when the pointer stays on one screen. Paste a Mac screenshot into a Windows app that accepts images, or copy a Windows Snipping Tool capture and paste it on the Mac.
 
 Seam shares plain UTF-8 text up to 64 KiB and images up to 32 MiB as PNG (up to 33,554,432 pixels). It skips file copies. With multiple peers, cross a screen edge to select the destination. Linux and older versions retain text sharing on screen changes.
+
+<details>
+<summary>中文介绍 · 在 Windows 和 Mac 之间复制文字和截图</summary>
+
+两端都打开「共享剪贴板」。当 Windows 和 Mac 只连接彼此时，新复制的文字和图片会自动双向同步，鼠标停在原处也能传输。例如，在 Mac 上按 `Win + Shift + S` 框选截图，回到 Windows 后，就能在支持图片粘贴的应用里按 `Ctrl + V` 粘贴。
+
+纯文本上限为 64 KiB。图片以 PNG 格式传输，大小不能超过 32 MiB，像素总数不能超过 33,554,432。请复制图片内容，直接复制图片文件不会传输。连接多台设备时，将指针移到目标屏幕来选择接收方。
+
+</details>
 
 ## Development & Build
 
