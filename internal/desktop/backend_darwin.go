@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/bits"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -80,12 +81,13 @@ var (
 	cgEventCreateScrollWheelEvent func(uintptr, uint32, uint32, int32, int32, int32) uintptr
 	cgEventPost                   func(uint32, uintptr)
 	cfMachPortCreateRunLoopSource func(uintptr, uintptr, int64) uintptr
+	cfMachPortInvalidate          func(uintptr)
 	cfRunLoopGetCurrent           func() uintptr
 	cfRunLoopAddSource            func(uintptr, uintptr, uintptr)
-	cfRunLoopRun                  func()
-	cfRunLoopStop                 func(uintptr)
+	cfRunLoopRunInMode            func(uintptr, float64, bool) int32
 	cfRelease                     func(uintptr)
 	cfRunLoopCommonModes          uintptr
+	cfRunLoopDefaultMode          uintptr
 )
 
 func loadDarwinFrameworks() error {
@@ -126,10 +128,10 @@ func loadDarwinFrameworks() error {
 		purego.RegisterLibFunc(&cgEventCreateScrollWheelEvent, cg, "CGEventCreateScrollWheelEvent2")
 		purego.RegisterLibFunc(&cgEventPost, cg, "CGEventPost")
 		purego.RegisterLibFunc(&cfMachPortCreateRunLoopSource, cf, "CFMachPortCreateRunLoopSource")
+		purego.RegisterLibFunc(&cfMachPortInvalidate, cf, "CFMachPortInvalidate")
 		purego.RegisterLibFunc(&cfRunLoopGetCurrent, cf, "CFRunLoopGetCurrent")
 		purego.RegisterLibFunc(&cfRunLoopAddSource, cf, "CFRunLoopAddSource")
-		purego.RegisterLibFunc(&cfRunLoopRun, cf, "CFRunLoopRun")
-		purego.RegisterLibFunc(&cfRunLoopStop, cf, "CFRunLoopStop")
+		purego.RegisterLibFunc(&cfRunLoopRunInMode, cf, "CFRunLoopRunInMode")
 		purego.RegisterLibFunc(&cfRelease, cf, "CFRelease")
 		sym, err := purego.Dlsym(cf, "kCFRunLoopCommonModes")
 		if err != nil {
@@ -137,6 +139,12 @@ func loadDarwinFrameworks() error {
 			return
 		}
 		cfRunLoopCommonModes = *(*uintptr)(unsafe.Add(unsafe.Pointer(nil), sym))
+		sym, err = purego.Dlsym(cf, "kCFRunLoopDefaultMode")
+		if err != nil {
+			darwinErr = fmt.Errorf("resolve kCFRunLoopDefaultMode: %w", err)
+			return
+		}
+		cfRunLoopDefaultMode = *(*uintptr)(unsafe.Add(unsafe.Pointer(nil), sym))
 	})
 	return darwinErr
 }
@@ -150,13 +158,15 @@ type darwinDesktop struct {
 	capturePointer, captureKeyboard bool
 	anchor                          cgPoint
 	clicks                          macClickSequence
+	injectedButtons                 uint32 // bit per Quartz mouse button, guarded by mu
+	dragPos                         protocol.Point
 	cursorHidden, cursorDetached    bool
 	observePointer                  bool
 	leaderPending                   bool
 	tap                             uintptr
 	swipeTap                        uintptr
 	captureSwipes, swiping          bool
-	runLoop                         atomic.Uintptr
+	revoked                         atomic.Bool
 }
 
 var currentDarwin atomic.Pointer[darwinDesktop]
@@ -183,7 +193,7 @@ func Open(clipboard bool) (Desktop, error) {
 		return nil, err
 	}
 	if !axIsProcessTrusted() {
-		return nil, errors.New("macOS 需要先在「系统设置 → 隐私与安全性 → 辅助功能 / 输入监控」中授权本应用")
+		return nil, ErrAccessibility
 	}
 	bounds := cgDisplayBounds(cgMainDisplayID())
 	rect := protocol.Rect{
@@ -250,14 +260,15 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 		tap = cgEventTapCreate(1, 0, 0, mask, darwinTapCallback, 0)
 	}
 	if tap == 0 {
+		if !axIsProcessTrusted() {
+			return ErrAccessibility
+		}
 		return errors.New("无法创建 macOS 事件拦截器（请确认已授予辅助功能与输入监控权限）")
 	}
 	d.tap = tap
 	defer func() {
 		cgEventTapEnable(tap, false)
-		d.mu.Lock()
-		d.setPointerCapture(false)
-		d.mu.Unlock()
+		cfMachPortInvalidate(tap)
 		cfRelease(tap)
 		d.tap = 0
 	}()
@@ -269,8 +280,6 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 	defer cfRelease(source)
 
 	loop := cfRunLoopGetCurrent()
-	d.runLoop.Store(loop)
-	defer d.runLoop.Store(0)
 
 	cfRunLoopAddSource(loop, source, cfRunLoopCommonModes)
 	cgEventTapEnable(tap, true)
@@ -292,20 +301,37 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 		defer stopSwipeTap()
 	}
 
-	stop := context.AfterFunc(ctx, func() {
-		if rl := d.runLoop.Load(); rl != 0 {
-			cfRunLoopStop(rl)
-		}
-	})
-	defer stop()
+	return d.runCaptureLoop(ctx)
+}
 
-	cfRunLoopRun()
+func (d *darwinDesktop) runCaptureLoop(ctx context.Context) error {
+	// Revoking Accessibility can leave both event taps enabled even when
+	// posting events no longer works. Check trust even if the user is idle.
+	const timedOut = 3 // kCFRunLoopRunTimedOut
+	for ctx.Err() == nil {
+		result := cfRunLoopRunInMode(cfRunLoopDefaultMode, 0.5, false)
+		if !axIsProcessTrusted() {
+			d.revoked.Store(true)
+			break
+		}
+		if result != timedOut {
+			break
+		}
+	}
 	d.mu.Lock()
-	if d.capturePointer || d.captureKeyboard {
+	defer d.mu.Unlock()
+	// Reset changes the user's saved routes. Permission loss must only
+	// relinquish local control and terminate the affected connections.
+	if !d.revoked.Load() && (d.capturePointer || d.captureKeyboard) {
 		d.decide(protocol.Event{Kind: protocol.Reset})
 	}
 	d.handle = nil
-	d.mu.Unlock()
+	d.setPointerCapture(false)
+	d.captureKeyboard, d.captureSwipes, d.swiping = false, false, false
+	d.injectedButtons = 0
+	if d.revoked.Load() {
+		return ErrAccessibility
+	}
 	return nil
 }
 
@@ -317,6 +343,7 @@ func (d *darwinDesktop) setPointerCapture(active bool) {
 	}
 	d.capturePointer = active
 	d.clicks = macClickSequence{}
+	d.injectedButtons = 0
 	if active {
 		pos, ok := d.PointerPosition()
 		if !ok {
@@ -361,8 +388,12 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if cgEventGetIntegerValueField(event, cgFieldSourceUserData) == darwinInputMark {
-		// A posted mouse move can reach the tap after the screen changed.
-		return d.capturePointer && eventType == cgEventMouseMoved
+		// Suppress late motion after a crossing, but always let button-up through.
+		switch eventType {
+		case cgEventMouseMoved, cgEventLeftMouseDragged, cgEventRightMouseDragged, cgEventOtherMouseDragged:
+			return d.capturePointer
+		}
+		return false
 	}
 	switch eventType {
 	case cgEventMouseMoved, cgEventLeftMouseDragged, cgEventRightMouseDragged, cgEventOtherMouseDragged:
@@ -501,6 +532,9 @@ func (s *macClickSequence) buttonEvent(id uint16, down bool, p protocol.Point, n
 }
 
 func (d *darwinDesktop) Inject(e protocol.Event) error {
+	if d.revoked.Load() {
+		return ErrAccessibility
+	}
 	post := func(ev uintptr) {
 		if ev == 0 {
 			return
@@ -528,11 +562,37 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 		clamped := d.rect.Clamp(e.Point)
 		d.clicks.moved(clamped)
 		pos := cgPoint{X: float64(clamped.X), Y: float64(clamped.Y)}
+		// Quartz does not turn synthetic mouseMoved events into drags.
+		// Use the held button even when another button is released mid-drag.
+		kind, btn := uint32(cgEventMouseMoved), uint32(0)
+		if d.injectedButtons != 0 {
+			btn = uint32(bits.TrailingZeros32(d.injectedButtons))
+			switch btn {
+			case 0:
+				kind = cgEventLeftMouseDragged
+			case 1:
+				kind = cgEventRightMouseDragged
+			default:
+				kind = cgEventOtherMouseDragged
+			}
+		}
+		ev := cgEventCreateMouseEvent(0, kind, pos, btn)
+		if ev == 0 {
+			return errors.New("cannot create macOS mouse motion event")
+		}
+		if d.injectedButtons != 0 {
+			cgEventSetIntegerValueField(ev, cgFieldMouseDeltaX, int64(clamped.X-d.dragPos.X))
+			cgEventSetIntegerValueField(ev, cgFieldMouseDeltaY, int64(clamped.Y-d.dragPos.Y))
+			d.dragPos = clamped
+		}
 		cgWarpMouseCursorPosition(pos)
-		post(cgEventCreateMouseEvent(0, cgEventMouseMoved, pos, 0))
+		post(ev)
 	case protocol.ButtonDown, protocol.ButtonUp:
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if e.ID == 0 || e.ID > 32 || (d.capturePointer && e.Kind == protocol.ButtonDown) {
+			return nil
+		}
 		current, ok := d.PointerPosition()
 		if !ok {
 			return errors.New("cannot read macOS cursor position")
@@ -555,6 +615,9 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 			}
 		default:
 			btn = 2
+			if e.ID > 3 {
+				btn = uint32(e.ID - 1)
+			}
 			etype = cgEventOtherMouseUp
 			if down {
 				etype = cgEventOtherMouseDown
@@ -566,6 +629,12 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 		}
 		count := d.clicks.buttonEvent(e.ID, down, current, time.Now())
 		cgEventSetIntegerValueField(ev, cgFieldMouseClickState, count)
+		if down {
+			d.injectedButtons |= 1 << btn
+			d.dragPos = current
+		} else {
+			d.injectedButtons &^= 1 << btn
+		}
 		post(ev)
 	case protocol.Wheel:
 		dy := int32(e.Y / 120)

@@ -100,6 +100,19 @@ func TestSharedPointerHandoff(t *testing.T) {
 	delta(win, 10, 0)
 	expect(macDev, 910, 600)
 	assertSource("win")
+	// A Windows drag must reach the Mac in order, including the release.
+	// The other trackpad cannot move the selection during the drag.
+	win.handleInput(protocol.Event{Kind: protocol.ButtonDown, ID: 1})
+	delta(win, 18, -5)
+	if e := waitEvent(t, ctx, macDev.injected, func(protocol.Event) bool { return true }); e.Kind != protocol.ButtonDown || e.ID != 1 {
+		t.Fatalf("drag started without a left press: %+v", e)
+	}
+	expect(macDev, 928, 595)
+	if d := mac.handleInput(protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 100, Y: 300}}); !d.Consume {
+		t.Fatal("local pointer interrupted a remote drag")
+	}
+	win.handleInput(protocol.Event{Kind: protocol.ButtonUp, ID: 1})
+	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool { return e.Kind == protocol.ButtonUp && e.ID == 1 })
 	physical(mac, 4, 610)
 	delta(win, -10, 0)
 	expect(winDev, 1918, 610)

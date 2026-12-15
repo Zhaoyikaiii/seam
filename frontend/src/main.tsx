@@ -631,11 +631,12 @@ function App() {
     : recovery?.state === "failed" ? t("recovery.failed")
     : t("recovery.lost");
   const interrupted = recovery && recovery.state !== "restored";
-  const showWarning = interrupted && (recovery.state === "stalled" || !connections);
+  const needsPermission = status.phase === "permission";
+  const showWarning = needsPermission || (interrupted && (recovery.state === "stalled" || !connections));
   const summary = (
     <span className={`status-pill ${showWarning ? "pending" : connections > 0 ? "success" : outgoing ? "pending" : ""}`}>
       <i />
-      {showWarning ? recoveryLabel : connections > 0
+      {needsPermission ? t("status.permission") : showWarning ? recoveryLabel : connections > 0
         ? t("status.linkedCount", { n: connections })
         : outgoing
           ? t("status.waitingAccept")
@@ -1079,10 +1080,10 @@ function App() {
 
           <main className="main">
             <div className="content">
-              {status.error && tab !== "activity" && (
+              {(needsPermission || (status.error && tab !== "activity")) && (
                 <div className="error-banner" role="status">
                   <CircleAlert size={15} />
-                  <span>{status.error}</span>
+                  <span>{needsPermission ? t("status.permissionDetail") : status.error}</span>
                 </div>
               )}
 

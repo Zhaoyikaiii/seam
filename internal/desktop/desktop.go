@@ -12,6 +12,9 @@ import (
 
 var ErrNoText = errors.New("clipboard has no supported text")
 
+// ErrAccessibility can be returned by Open or by an active Capture session.
+var ErrAccessibility = errors.New("请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Seam，授权后服务将自动恢复")
+
 type Decision struct {
 	// Capture enables both pointer and keyboard capture (legacy combined mode).
 	Capture bool

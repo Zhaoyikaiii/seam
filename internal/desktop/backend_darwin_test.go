@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 	"testing"
@@ -13,6 +14,50 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
+
+func TestMacAccessibilityRevoked(t *testing.T) {
+	if err := loadDarwinFrameworks(); err != nil {
+		t.Fatal(err)
+	}
+	trust, run := axIsProcessTrusted, cfRunLoopRunInMode
+	associate, show := cgAssociateMouseCursor, cgDisplayShowCursor
+	t.Cleanup(func() {
+		axIsProcessTrusted, cfRunLoopRunInMode = trust, run
+		cgAssociateMouseCursor, cgDisplayShowCursor = associate, show
+	})
+	var loops, shown, attached int
+	cfRunLoopRunInMode = func(mode uintptr, seconds float64, once bool) int32 {
+		if mode == 0 || seconds <= 0 || seconds > 1 || once || loops > 1 {
+			t.Fatal("capture loop did not check Accessibility while idle")
+		}
+		loops++
+		return 3
+	}
+	axIsProcessTrusted = func() bool { return loops < 2 }
+	cgAssociateMouseCursor = func(on uint32) int32 { attached += int(on); return 0 }
+	cgDisplayShowCursor = func(uint32) int32 { shown++; return 0 }
+	d := darwinDesktop{
+		capturePointer: true, captureKeyboard: true, captureSwipes: true, swiping: true,
+		cursorDetached: true, cursorHidden: true, injectedButtons: 1,
+		handle: func(protocol.Event) Decision {
+			t.Fatal("permission loss must not overwrite routing preferences")
+			return Decision{}
+		},
+	}
+	if err := d.runCaptureLoop(t.Context()); !errors.Is(err, ErrAccessibility) {
+		t.Fatalf("capture: %v", err)
+	}
+	d.Wake()
+	if d.capturePointer || d.captureKeyboard || d.captureSwipes || d.swiping || d.injectedButtons != 0 || attached != 1 || shown != 1 {
+		t.Fatalf("lost control after permission change: attached=%d shown=%d", attached, shown)
+	}
+	if err := d.Inject(protocol.Event{Kind: protocol.Move}); !errors.Is(err, ErrAccessibility) {
+		t.Fatalf("late input accepted: %v", err)
+	}
+	if _, err := Open(false); !errors.Is(err, ErrAccessibility) {
+		t.Fatalf("re-open without permission: %v", err)
+	}
+}
 
 func TestMacReceivesWindowsDoubleClick(t *testing.T) {
 	if err := loadDarwinFrameworks(); err != nil {
@@ -65,6 +110,68 @@ func TestMacReceivesWindowsDoubleClick(t *testing.T) {
 		t.Fatalf("AppKit clickCount = %v, want %v", counts, want)
 	}
 	t.Logf("AppKit clickCount = %v", counts)
+}
+
+func TestMacReceivesWindowsDrag(t *testing.T) {
+	if err := loadDarwinFrameworks(); err != nil {
+		t.Fatal(err)
+	}
+	cg, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_LAZY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer purego.Dlclose(cg)
+	var eventType func(uintptr) uint32
+	purego.RegisterLibFunc(&eventType, cg, "CGEventGetType")
+	// Inspect the real Quartz events without moving the user's cursor.
+	oldPost, oldLocation, oldWarp := cgEventPost, cgEventGetLocation, cgWarpMouseCursorPosition
+	t.Cleanup(func() { cgEventPost, cgEventGetLocation, cgWarpMouseCursorPosition = oldPost, oldLocation, oldWarp })
+	var cursor cgPoint
+	cgEventGetLocation = func(uintptr) cgPoint { return cursor }
+	cgWarpMouseCursorPosition = func(p cgPoint) int32 { cursor = p; return 0 }
+	type sample struct {
+		kind           uint32
+		button, dx, dy int64
+	}
+	var got []sample
+	cgEventPost = func(_ uint32, ev uintptr) {
+		field := func(key uint32) int64 { return cgEventGetIntegerValueField(ev, key) }
+		s := sample{kind: eventType(ev), button: field(cgFieldMouseButtonNumber)}
+		if s.kind == cgEventLeftMouseDragged || s.kind == cgEventRightMouseDragged || s.kind == cgEventOtherMouseDragged {
+			s.dx, s.dy = field(cgFieldMouseDeltaX), field(cgFieldMouseDeltaY)
+		}
+		got = append(got, s)
+	}
+	for _, tc := range []struct {
+		id             uint16
+		button         int64
+		down, drag, up uint32
+	}{
+		{1, 0, cgEventLeftMouseDown, cgEventLeftMouseDragged, cgEventLeftMouseUp},
+		{3, 1, cgEventRightMouseDown, cgEventRightMouseDragged, cgEventRightMouseUp},
+		{2, 2, cgEventOtherMouseDown, cgEventOtherMouseDragged, cgEventOtherMouseUp},
+		{4, 3, cgEventOtherMouseDown, cgEventOtherMouseDragged, cgEventOtherMouseUp},
+	} {
+		cursor = cgPoint{100, 200}
+		got = nil
+		d := darwinDesktop{rect: protocol.Rect{W: 800, H: 600}}
+		for _, e := range []protocol.Event{
+			{Kind: protocol.ButtonDown, ID: tc.id},
+			{Kind: protocol.Move, Point: protocol.Point{X: 125, Y: 180}},
+			{Kind: protocol.Relative, Point: protocol.Point{X: -7, Y: 3}},
+			{Kind: protocol.ButtonUp, ID: tc.id},
+			{Kind: protocol.Move, Point: protocol.Point{X: 150, Y: 145}},
+		} {
+			if err := d.Inject(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := []sample{{tc.down, tc.button, 0, 0}, {tc.drag, tc.button, 25, -20},
+			{tc.drag, tc.button, -7, 3}, {tc.up, tc.button, 0, 0}, {kind: cgEventMouseMoved}}
+		if !slices.Equal(got, want) {
+			t.Fatalf("button %d: got %v, want %v", tc.id, got, want)
+		}
+	}
 }
 
 func TestMacClickSequenceExpires(t *testing.T) {
@@ -197,8 +304,13 @@ func TestMacTrackpadDuringRemoteControl(t *testing.T) {
 		t.Fatalf("expected one unmodified remote delta: %+v", moves)
 	}
 	marked = true
-	if !d.handleTap(cgEventMouseMoved, 3) || len(moves) != 1 {
-		t.Fatal("late synthetic motion crossed the focus change")
+	for _, kind := range []uint32{cgEventMouseMoved, cgEventLeftMouseDragged, cgEventRightMouseDragged, cgEventOtherMouseDragged} {
+		if !d.handleTap(kind, 3) || len(moves) != 1 {
+			t.Fatalf("late synthetic motion %d crossed the focus change", kind)
+		}
+	}
+	if d.handleTap(cgEventLeftMouseUp, 3) {
+		t.Fatal("button release blocked after crossing")
 	}
 	if err := d.Inject(protocol.Event{Kind: protocol.Move}); err != nil || warps != 1 {
 		t.Fatal("late injection moved the inactive cursor")

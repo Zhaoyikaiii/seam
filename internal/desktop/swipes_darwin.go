@@ -94,6 +94,7 @@ func (d *darwinDesktop) installSwipeTap(loop uintptr) func() {
 	cgEventTapEnable(tap, true)
 	return func() {
 		cgEventTapEnable(tap, false)
+		cfMachPortInvalidate(tap)
 		d.swipeTap = 0
 		cfRelease(source)
 		cfRelease(tap)

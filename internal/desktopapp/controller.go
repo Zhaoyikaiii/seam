@@ -170,33 +170,68 @@ func Open(dir string) (*Controller, error) {
 			Records:       []Record{},
 		},
 	}
-	c.startBackground()
+	ctx, cancel := context.WithCancel(context.Background())
+	c.bgCancel, c.bgDone = cancel, make(chan struct{})
+	go c.runBackground(ctx, desktop.Open, time.Second)
 	return c, nil
 }
 
-// startBackground launches the always-on mTLS listener + UDP LAN discovery service so
-// devices discover each other automatically and support 1-click Invite/Accept out of the box.
-func (c *Controller) startBackground() {
-	c.mu.Lock()
-	if c.bgCancel != nil {
+// One lifetime for the app, one shorter lifetime for each authorized session.
+// Don't advertise an unusable device or leave a peer capturing input while
+// macOS is waiting for the user to grant (or re-grant) Accessibility.
+func (c *Controller) runBackground(parent context.Context, open func(bool) (desktop.Desktop, error), retry time.Duration) {
+	defer close(c.bgDone)
+	for parent.Err() == nil {
+		c.mu.Lock()
+		clipboard := c.config.Clipboard
 		c.mu.Unlock()
-		return
+		device, err := open(clipboard)
+		if err == nil {
+			err = c.serveDesktop(parent, device)
+			device.Close()
+		}
+		if parent.Err() != nil {
+			return
+		}
+		waiting := errors.Is(err, desktop.ErrAccessibility)
+		c.mu.Lock()
+		if waiting {
+			if c.status.Phase != "permission" {
+				c.status.Phase = "permission"
+				c.status.Error = desktop.ErrAccessibility.Error()
+				c.record("error", c.status.Error)
+			}
+		} else {
+			c.status.Phase = "idle"
+			if err != nil {
+				c.status.Error = err.Error()
+				c.record("error", err.Error())
+			}
+		}
+		c.mu.Unlock()
+		if !waiting {
+			return
+		}
+		select {
+		case <-parent.Done():
+			return
+		case <-time.After(retry):
+		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	c.bgCtx, c.bgCancel, c.bgDone = ctx, cancel, done
+}
 
+func (c *Controller) serveDesktop(parent context.Context, device desktop.Desktop) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	c.mu.Lock()
 	cfg := c.config.clone()
 	localName := cfg.localName()
 	caps := audio.Probe()
 
 	srvTLS, err := transport.PairingServerConfig(c.cert, c.key)
 	if err != nil {
-		c.status.Error = err.Error()
-		c.status.Phase = "idle"
 		c.mu.Unlock()
-		close(done)
-		return
+		return err
 	}
 	rawListener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -204,15 +239,13 @@ func (c *Controller) startBackground() {
 		rawListener, err = net.Listen("tcp", ":0")
 	}
 	if err != nil {
-		c.status.Error = fmt.Sprintf("无法监听端口: %v", err)
-		c.status.Phase = "idle"
 		c.mu.Unlock()
-		close(done)
-		return
+		return fmt.Errorf("无法监听端口: %w", err)
 	}
 	tcpAddr := rawListener.Addr().(*net.TCPAddr)
 	listenPort := tcpAddr.Port
 	tlsListener := tls.NewListener(rawListener, srvTLS)
+	defer tlsListener.Close()
 
 	disc := discovery.New(localName, runtime.GOOS, c.pin, listenPort, func(peers []discovery.Peer) {
 		c.mu.Lock()
@@ -220,23 +253,14 @@ func (c *Controller) startBackground() {
 		c.mu.Unlock()
 	})
 	c.disc = disc
+	c.bgCtx = ctx
 	c.status.ListenPort = listenPort
 	c.status.Address = rawListener.Addr().String()
+	if c.status.Phase == "permission" {
+		c.record("success", "辅助功能已授权，互联服务已恢复")
+	}
 	c.status.Phase = "listening"
 	c.status.Error = ""
-
-	device, devErr := desktop.Open(cfg.Clipboard)
-	if devErr != nil {
-		c.status.Error = devErr.Error()
-		c.record("error", devErr.Error())
-		c.mu.Unlock()
-		go func() {
-			defer close(done)
-			defer tlsListener.Close()
-			_ = disc.Run(ctx)
-		}()
-		return
-	}
 
 	bounds := device.Bounds()
 	c.status.Local = DeviceStatus{
@@ -272,33 +296,25 @@ func (c *Controller) startBackground() {
 	c.record("info", fmt.Sprintf("局域网自动发现已就绪 · 端口 %d", listenPort))
 	c.mu.Unlock()
 
+	discDone := make(chan struct{})
 	go func() {
-		defer close(done)
-		defer cancel()
-		defer device.Close()
-		defer tlsListener.Close()
-
-		discDone := make(chan struct{})
-		go func() {
-			defer close(discDone)
-			_ = disc.Run(ctx)
-		}()
-
-		runErr := node.Serve(ctx, tlsListener)
-		cancel()
-		<-discDone
-
-		c.mu.Lock()
-		c.node = nil
-		c.disc = nil
-		c.status.Phase = "idle"
-		if runErr != nil && ctx.Err() == nil {
-			c.status.Error = runErr.Error()
-			c.record("error", runErr.Error())
-		}
-		c.bgCancel, c.bgDone = nil, nil
-		c.mu.Unlock()
+		defer close(discDone)
+		_ = disc.Run(ctx)
 	}()
+
+	err = node.Serve(ctx, tlsListener)
+	cancel()
+	c.mu.Lock()
+	c.node, c.disc, c.bgCtx = nil, nil, nil
+	c.status.ListenPort, c.status.Address = 0, ""
+	c.status.Focus, c.status.KeyboardFocus = localName, localName
+	c.status.Recovery = nil
+	c.mu.Unlock()
+	<-discDone
+	c.mu.Lock()
+	c.discovered = nil
+	c.mu.Unlock()
+	return err
 }
 
 func (c *Controller) triggerOpenPanel() {
