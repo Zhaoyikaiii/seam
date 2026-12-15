@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 func TestGestureRecognizerThreeAndFourFingerSwipes(t *testing.T) {

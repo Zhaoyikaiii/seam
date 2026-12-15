@@ -4,7 +4,7 @@
 
 package desktop
 
-import "deskflow-go/internal/protocol"
+import "seam/internal/protocol"
 
 // macOS Carbon/HIToolbox virtual keycodes mapped to Deskflow/X11 keysyms.
 var macCodeToKey = map[uint16]uint16{

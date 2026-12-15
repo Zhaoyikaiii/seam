@@ -7,7 +7,7 @@ package matrix
 import (
 	"slices"
 
-	"deskflow-go/internal/share"
+	"seam/internal/share"
 )
 
 const (

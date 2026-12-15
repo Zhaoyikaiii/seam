@@ -72,7 +72,7 @@ export function UpdatePanel({ update, onCheck, onInstallTag, onRestart, onOpenRe
       <div className="panel-header">
         <div className="panel-title">
           <h2 id="update-title">{t("update.title")}</h2>
-          <span className="count-badge">{update.currentTag || "v0.2.2"}</span>
+          <span className="count-badge">{update.currentTag || "v0.3.0"}</span>
           <span className={`mini-badge ${statusTone}`}>{statusText}</span>
         </div>
         <div className="panel-actions">

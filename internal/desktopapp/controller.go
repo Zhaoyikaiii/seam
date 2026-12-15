@@ -18,13 +18,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"deskflow-go/internal/audio"
-	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/discovery"
-	"deskflow-go/internal/matrix"
-	"deskflow-go/internal/share"
-	"deskflow-go/internal/transport"
-	"deskflow-go/internal/updater"
+	"seam/internal/audio"
+	"seam/internal/desktop"
+	"seam/internal/discovery"
+	"seam/internal/matrix"
+	"seam/internal/share"
+	"seam/internal/transport"
+	"seam/internal/updater"
 
 	"github.com/egoist/mygo"
 )

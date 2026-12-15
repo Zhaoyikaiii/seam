@@ -9,8 +9,8 @@ import (
 	"log"
 	"time"
 
-	"deskflow-go/internal/desktopapp"
-	"deskflow-go/internal/matrix"
+	"seam/internal/desktopapp"
+	"seam/internal/matrix"
 
 	"github.com/egoist/mygo"
 )
@@ -44,12 +44,12 @@ func (p *Panel) ready(controller *desktopapp.Controller) {
 	p.controller = controller
 	mygo.Theme.SetSource(mygo.ThemeDark)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
-		ID: "deskflow-go", Icon: trayIcon, ToolTip: "Deskflow Go",
+		ID: "seam", Icon: trayIcon, ToolTip: "Seam",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{
 			{Label: "打开命令面板", Click: func(*mygo.MenuItem, *mygo.Window) { p.show() }},
 			{Label: "断开所有设备", Click: func(*mygo.MenuItem, *mygo.Window) { controller.Stop() }},
 			mygo.Separator(),
-			{Label: "退出 Deskflow Go", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+			{Label: "退出 Seam", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 		}),
 	})
 	if err != nil {
@@ -60,7 +60,7 @@ func (p *Panel) ready(controller *desktopapp.Controller) {
 	}
 
 	accel := controller.PanelShortcut()
-	if err := mygo.GlobalShortcut.RegisterWith(accel, mygo.GlobalShortcutOptions{Description: "打开 Deskflow Go 命令面板"}, p.toggle); err != nil {
+	if err := mygo.GlobalShortcut.RegisterWith(accel, mygo.GlobalShortcutOptions{Description: "打开 Seam 命令面板"}, p.toggle); err != nil {
 		log.Printf("global shortcut %s unavailable: %v", accel, err)
 	} else {
 		p.shortcut = true
@@ -69,7 +69,7 @@ func (p *Panel) ready(controller *desktopapp.Controller) {
 	}
 
 	p.window = mygo.NewWindow(mygo.WindowOptions{
-		Title: "Deskflow Go", URL: "/", Frameless: true, AlwaysOnTop: p.resident(),
+		Title: "Seam", URL: "/", Frameless: true, AlwaysOnTop: p.resident(),
 		Width: 780, Height: 520, MinWidth: 620, MinHeight: 420, CornerRadius: 12,
 		BackgroundColor: "#181818",
 	})
@@ -204,10 +204,10 @@ func (p *Panel) SetShortcut(chord string) (string, error) {
 		if wasReg && prev != "" {
 			mygo.GlobalShortcut.Unregister(prev)
 		}
-		if err := mygo.GlobalShortcut.RegisterWith(norm, mygo.GlobalShortcutOptions{Description: "打开 Deskflow Go 命令面板"}, p.toggle); err != nil {
+		if err := mygo.GlobalShortcut.RegisterWith(norm, mygo.GlobalShortcutOptions{Description: "打开 Seam 命令面板"}, p.toggle); err != nil {
 			// Roll back to previous shortcut if OS rejected the new one.
 			if wasReg && prev != "" {
-				if rbErr := mygo.GlobalShortcut.RegisterWith(prev, mygo.GlobalShortcutOptions{Description: "打开 Deskflow Go 命令面板"}, p.toggle); rbErr == nil {
+				if rbErr := mygo.GlobalShortcut.RegisterWith(prev, mygo.GlobalShortcutOptions{Description: "打开 Seam 命令面板"}, p.toggle); rbErr == nil {
 					p.shortcut = true
 					p.accel = prev
 				} else {

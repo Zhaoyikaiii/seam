@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 const (

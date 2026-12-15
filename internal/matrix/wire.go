@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"sync"
 
-	"deskflow-go/internal/audio"
-	"deskflow-go/internal/protocol"
-	"deskflow-go/internal/share"
+	"seam/internal/audio"
+	"seam/internal/protocol"
+	"seam/internal/share"
 )
 
 const (

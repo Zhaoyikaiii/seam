@@ -12,8 +12,8 @@ import (
 	"net"
 	"time"
 
-	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/protocol"
+	"seam/internal/desktop"
+	"seam/internal/protocol"
 )
 
 type ConnectionStatus struct {

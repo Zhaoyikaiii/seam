@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
-REPO="Zhaoyikaiii/deskflow-go"
-APP_NAME="Deskflow Go.app"
-BIN_NAME="Deskflow Go"
+REPO="Zhaoyikaiii/seam"
+APP_NAME="Seam.app"
+BIN_NAME="Seam"
 INSTALL_DIR="/Applications"
-VERSION="${DESKFLOW_VERSION:-}"
+VERSION="${SEAM_VERSION:-}"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "Error: scripts/install.sh is for macOS only." >&2
@@ -13,7 +13,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 
 if [ "$(uname -m)" != "arm64" ]; then
-  echo "Warning: Deskflow Go releases currently target Apple Silicon (arm64). Rosetta 2 may be required." >&2
+  echo "Warning: Seam releases currently target Apple Silicon (arm64). Rosetta 2 may be required." >&2
 fi
 
 if [ -z "$VERSION" ]; then
@@ -32,12 +32,12 @@ else
   VERSION="${VERSION#v}"
 fi
 
-ASSET="DeskflowGo-${VERSION}-macOS-arm64.zip"
+ASSET="Seam-${VERSION}-macOS-arm64.zip"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "Downloading Deskflow Go ${VERSION} (${ASSET})..."
+echo "Downloading Seam ${VERSION} (${ASSET})..."
 curl -fL --progress-bar "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}"
 curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt"
 
@@ -66,5 +66,5 @@ if ! codesign --verify --deep --strict "${INSTALL_DIR}/${APP_NAME}" 2>/dev/null;
   codesign --force --deep --sign - "${INSTALL_DIR}/${APP_NAME}" 2>/dev/null || true
 fi
 
-echo "Installed Deskflow Go ${VERSION} to ${INSTALL_DIR}/${APP_NAME}"
+echo "Installed Seam ${VERSION} to ${INSTALL_DIR}/${APP_NAME}"
 open "${INSTALL_DIR}/${APP_NAME}"

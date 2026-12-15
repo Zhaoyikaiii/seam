@@ -19,7 +19,7 @@ import (
 const (
 	DefaultPort    = 24801
 	MulticastGroup = "239.255.77.88"
-	beaconMagic    = "deskflow-matrix-v1"
+	beaconMagic    = "seam-v1"
 	announceEvery  = 1500 * time.Millisecond
 	peerTTL        = 6500 * time.Millisecond
 )

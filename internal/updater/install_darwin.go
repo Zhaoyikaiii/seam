@@ -28,7 +28,7 @@ func detectPlatformTarget(exePath string, isDev bool) (string, string) {
 	if realPath, err := filepath.EvalSymlinks(exePath); err == nil {
 		exePath = realPath
 	}
-	// Expected layout: /Applications/Deskflow Go.app/Contents/MacOS/Deskflow Go
+	// Expected layout: /Applications/Seam.app/Contents/MacOS/Seam
 	bundle := filepath.Dir(filepath.Dir(filepath.Dir(exePath)))
 	if !strings.HasSuffix(bundle, ".app") {
 		return "", "dev_build"
@@ -81,7 +81,7 @@ func installPlatformPackage(zipPath, workDir, targetBundle string, pid int) (*st
 	}
 	_ = exec.Command("/usr/bin/xattr", "-dr", "com.apple.quarantine", bundle).Run()
 
-	cmd := exec.Command("/bin/sh", "-c", installAfterExitScript, "deskflow-update", strconv.Itoa(pid), targetBundle, bundle, workDir)
+	cmd := exec.Command("/bin/sh", "-c", installAfterExitScript, "seam-update", strconv.Itoa(pid), targetBundle, bundle, workDir)
 	if err := cmd.Start(); err != nil {
 		return nil, false, fmt.Errorf("start macOS update helper: %w", err)
 	}

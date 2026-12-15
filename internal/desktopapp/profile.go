@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"deskflow-go/internal/matrix"
-	"deskflow-go/internal/share"
-	"deskflow-go/internal/transport"
+	"seam/internal/matrix"
+	"seam/internal/share"
+	"seam/internal/transport"
 )
 
 type Config struct {

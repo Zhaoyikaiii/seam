@@ -5,7 +5,7 @@ package share
 import (
 	"sync"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 const queueSize = 256

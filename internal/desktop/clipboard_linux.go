@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"

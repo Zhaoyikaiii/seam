@@ -193,9 +193,9 @@ func cmpInt(a, b int) int {
 func AssetNameForPlatform(goos, goarch, version string) (string, error) {
 	switch goos + "/" + goarch {
 	case "darwin/arm64":
-		return fmt.Sprintf("DeskflowGo-%s-macOS-arm64.zip", version), nil
+		return fmt.Sprintf("Seam-%s-macOS-arm64.zip", version), nil
 	case "windows/amd64":
-		return fmt.Sprintf("DeskflowGo-%s-Windows-x64.zip", version), nil
+		return fmt.Sprintf("Seam-%s-Windows-x64.zip", version), nil
 	default:
 		return "", ErrUnsupportedPlatform
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 // swapExecutable extracts a release zip containing a standalone executable
-// (such as Deskflow Go.exe on Windows) and atomically replaces targetExe by
+// (such as Seam.exe on Windows) and atomically replaces targetExe by
 // moving the running binary aside first.
 func swapExecutable(zipPath, workDir, targetExe string, pid int) error {
 	extractDir := filepath.Join(workDir, "extract")

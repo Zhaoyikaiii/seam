@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/protocol"
-	"deskflow-go/internal/transport"
+	"seam/internal/desktop"
+	"seam/internal/protocol"
+	"seam/internal/transport"
 )
 
 type testDevice struct {

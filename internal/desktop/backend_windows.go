@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 var (

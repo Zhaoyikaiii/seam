@@ -559,13 +559,13 @@ func (m *Manager) RunBackground(ctx context.Context) {
 func workPattern(target string) string {
 	name := filepath.Base(target)
 	if name == "" || name == "." || strings.ContainsAny(name, `/\`) {
-		name = "deskflow-go"
+		name = "seam"
 	}
 	return "." + name + ".update-"
 }
 
 func isDirWritable(dir string) bool {
-	probe, err := os.MkdirTemp(dir, ".deskflow-update-probe-")
+	probe, err := os.MkdirTemp(dir, ".seam-update-probe-")
 	if err != nil {
 		return false
 	}

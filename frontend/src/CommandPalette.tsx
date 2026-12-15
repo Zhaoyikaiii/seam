@@ -31,7 +31,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
           <path d="M9.5 5.5h2.25A1.75 1.75 0 0 1 13.5 7.25v3.5a1.75 1.75 0 0 1-1.75 1.75H9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       </span>
-      <strong>Deskflow Go</strong>
+      <strong>Seam</strong>
     </div>
   );
 }

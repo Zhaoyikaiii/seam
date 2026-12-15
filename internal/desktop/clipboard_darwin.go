@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"os/exec"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 func (d *darwinDesktop) ReadClipboard() (string, error) {

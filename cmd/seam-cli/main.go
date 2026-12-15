@@ -14,14 +14,14 @@ import (
 	"os/signal"
 	"syscall"
 
-	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/protocol"
-	"deskflow-go/internal/share"
-	"deskflow-go/internal/transport"
+	"seam/internal/desktop"
+	"seam/internal/protocol"
+	"seam/internal/share"
+	"seam/internal/transport"
 )
 
 func main() {
-	logger := log.New(os.Stderr, "deskflow-go ", log.LstdFlags)
+	logger := log.New(os.Stderr, "seam-cli ", log.LstdFlags)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], logger); err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -51,8 +51,8 @@ func run(ctx context.Context, args []string, logger *log.Logger) error {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: deskflow-go <server|client|cert> [options]")
-	fmt.Fprintln(os.Stderr, "Run deskflow-go <command> -h for command options.")
+	fmt.Fprintln(os.Stderr, "Usage: seam-cli <server|client|cert> [options]")
+	fmt.Fprintln(os.Stderr, "Run seam-cli <command> -h for command options.")
 }
 
 type securityFlags struct {
@@ -164,9 +164,9 @@ func client(ctx context.Context, args []string, logger *log.Logger) error {
 
 func certificate(args []string) error {
 	flags := flag.NewFlagSet("cert", flag.ContinueOnError)
-	cert := flags.String("cert", "deskflow.pem", "certificate PEM path")
-	key := flags.String("key", "deskflow.key", "private key PEM path")
-	name := flags.String("name", "deskflow-go", "certificate common name")
+	cert := flags.String("cert", "seam.pem", "certificate PEM path")
+	key := flags.String("key", "seam.key", "private key PEM path")
+	name := flags.String("name", "seam", "certificate common name")
 	printOnly := flags.Bool("fingerprint", false, "print an existing certificate's SHA-256 fingerprint")
 	if err := parse(flags, args); err != nil {
 		return err

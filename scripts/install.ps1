@@ -1,9 +1,9 @@
 $ErrorActionPreference = "Stop"
 
-$Repo = "Zhaoyikaiii/deskflow-go"
-$InstallDir = Join-Path $env:LOCALAPPDATA "Programs\Deskflow Go"
-$ExePath = Join-Path $InstallDir "Deskflow Go.exe"
-$RequestedVersion = $env:DESKFLOW_VERSION
+$Repo = "Zhaoyikaiii/seam"
+$InstallDir = Join-Path $env:LOCALAPPDATA "Programs\Seam"
+$ExePath = Join-Path $InstallDir "Seam.exe"
+$RequestedVersion = $env:SEAM_VERSION
 
 if ([string]::IsNullOrWhiteSpace($RequestedVersion)) {
     $LatestResp = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/latest" -UseBasicParsing
@@ -24,17 +24,17 @@ if ([string]::IsNullOrWhiteSpace($RequestedVersion)) {
     $Tag = "v$Version"
 }
 
-$Asset = "DeskflowGo-$Version-Windows-x64.zip"
+$Asset = "Seam-$Version-Windows-x64.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Tag"
 
-$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("deskflow-go-install-" + [Guid]::NewGuid().ToString("N"))
+$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("seam-install-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $TmpDir | Out-Null
 
 try {
     $ZipPath = Join-Path $TmpDir $Asset
     $SumsPath = Join-Path $TmpDir "SHA256SUMS.txt"
 
-    Write-Host "Downloading Deskflow Go $Version ($Asset)..."
+    Write-Host "Downloading Seam $Version ($Asset)..."
     Invoke-WebRequest -Uri "$BaseUrl/$Asset" -OutFile $ZipPath
     Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile $SumsPath
 
@@ -48,7 +48,7 @@ try {
         Write-Host "Verified SHA-256 checksum."
     }
 
-    Get-Process -Name "Deskflow Go" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name "Seam" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
 
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
@@ -57,7 +57,7 @@ try {
 
     # Create a Start Menu shortcut for convenient launching.
     $StartMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
-    $ShortcutPath = Join-Path $StartMenu "Deskflow Go.lnk"
+    $ShortcutPath = Join-Path $StartMenu "Seam.lnk"
     $Shell = New-Object -ComObject WScript.Shell
     $Shortcut = $Shell.CreateShortcut($ShortcutPath)
     $Shortcut.TargetPath = $ExePath
@@ -65,7 +65,7 @@ try {
     $Shortcut.IconLocation = $ExePath
     $Shortcut.Save()
 
-    Write-Host "Installed Deskflow Go $Version to $ExePath"
+    Write-Host "Installed Seam $Version to $ExePath"
     Start-Process -FilePath $ExePath
 } finally {
     Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue

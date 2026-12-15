@@ -18,11 +18,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"deskflow-go/internal/audio"
-	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/protocol"
-	"deskflow-go/internal/share"
-	"deskflow-go/internal/transport"
+	"seam/internal/audio"
+	"seam/internal/desktop"
+	"seam/internal/protocol"
+	"seam/internal/share"
+	"seam/internal/transport"
 )
 
 const (

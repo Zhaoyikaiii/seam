@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"deskflow-go/internal/desktopapp"
-	"deskflow-go/internal/updater"
+	"seam/internal/desktopapp"
+	"seam/internal/updater"
 
 	"github.com/egoist/mygo"
 )
 
-const fallbackAppVersion = "0.2.2"
+const fallbackAppVersion = "0.3.0"
 
 func resolveAppVersion() string {
 	if v := mygo.App.Version(); v != "" {
@@ -24,7 +24,7 @@ func resolveAppVersion() string {
 }
 
 func main() {
-	profile := flag.String("profile", "", "use a separate Deskflow Go settings directory")
+	profile := flag.String("profile", "", "use a separate Seam settings directory")
 	flag.Parse()
 	if err := run(*profile); err != nil {
 		log.Fatal(err)
@@ -32,7 +32,7 @@ func main() {
 }
 
 func run(profile string) error {
-	mygo.App.SetName("Deskflow Go")
+	mygo.App.SetName("Seam")
 	panel := &Panel{}
 	if profile == "" {
 		if !mygo.App.RequestSingleInstanceLock() {
@@ -44,7 +44,7 @@ func run(profile string) error {
 		if err != nil {
 			return err
 		}
-		profile = filepath.Join(data, "Deskflow Go")
+		profile = filepath.Join(data, "Seam")
 	}
 	controller, err := desktopapp.Open(profile)
 	if err != nil {

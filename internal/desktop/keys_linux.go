@@ -3,7 +3,7 @@
 package desktop
 
 import (
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 
 	"github.com/jezek/xgb/xproto"
 )

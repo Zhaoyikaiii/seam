@@ -1,4 +1,4 @@
-module deskflow-go
+module seam
 
 go 1.27.3
 

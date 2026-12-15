@@ -10,7 +10,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 var (

@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unsafe"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 var windowsKeys = map[uint32]uint16{

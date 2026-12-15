@@ -19,14 +19,14 @@ dev:
 generate:
     {{mygo}} generate
 
-# 打包桌面版到 bin/desktop-panel/
+# 打包桌面版到 bin/seam/
 build:
     {{mygo}} build -skip-installer
 
 # 将命令行程序构建到 bin/
 [env("CGO_ENABLED", "0")]
 build-cli:
-    go build -trimpath -o bin/ ./cmd/deskflow-go
+    go build -trimpath -o bin/ ./cmd/seam-cli
 
 # 运行 Go 测试
 test:

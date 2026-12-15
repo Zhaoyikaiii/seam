@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 var ErrNoText = errors.New("clipboard has no supported text")

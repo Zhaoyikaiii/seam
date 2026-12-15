@@ -33,10 +33,10 @@ func TestTagNormalizationAndComparison(t *testing.T) {
 }
 
 func TestCheckAndInstallByTagWithChecksum(t *testing.T) {
-	// Build a valid test zip containing "Deskflow Go.exe".
+	// Build a valid test zip containing "Seam.exe".
 	var zipBuf bytes.Buffer
 	zw := zip.NewWriter(&zipBuf)
-	fw, err := zw.Create("Deskflow Go.exe")
+	fw, err := zw.Create("Seam.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,20 +50,20 @@ func TestCheckAndInstallByTagWithChecksum(t *testing.T) {
 	sumBytes := sha256.Sum256(zipBytes)
 	sumHex := hex.EncodeToString(sumBytes[:])
 
-	asset := "DeskflowGo-0.2.2-Windows-x64.zip"
+	asset := "Seam-0.2.2-Windows-x64.zip"
 	atomXML := `<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <entry>
     <id>tag:github.com,2008:Repository/1/v0.2.2</id>
-    <link rel="alternate" type="text/html" href="https://github.com/Zhaoyikaiii/deskflow-go/releases/tag/v0.2.2"/>
-    <title>Deskflow Go v0.2.2</title>
+    <link rel="alternate" type="text/html" href="https://github.com/Zhaoyikaiii/seam/releases/tag/v0.2.2"/>
+    <title>Seam v0.2.2</title>
     <updated>2026-12-15T16:00:00Z</updated>
     <content type="html">&lt;ul&gt;&lt;li&gt;Added touchpad gestures&lt;/li&gt;&lt;/ul&gt;</content>
   </entry>
   <entry>
     <id>tag:github.com,2008:Repository/1/v0.2.1</id>
-    <link rel="alternate" type="text/html" href="https://github.com/Zhaoyikaiii/deskflow-go/releases/tag/v0.2.1"/>
-    <title>Deskflow Go v0.2.1</title>
+    <link rel="alternate" type="text/html" href="https://github.com/Zhaoyikaiii/seam/releases/tag/v0.2.1"/>
+    <title>Seam v0.2.1</title>
     <updated>2026-12-15T15:00:00Z</updated>
     <content type="html">&lt;ul&gt;&lt;li&gt;Initial release&lt;/li&gt;&lt;/ul&gt;</content>
   </entry>
@@ -71,15 +71,15 @@ func TestCheckAndInstallByTagWithChecksum(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/Zhaoyikaiii/deskflow-go/releases/latest":
-			http.Redirect(w, r, "/Zhaoyikaiii/deskflow-go/releases/tag/v0.2.2", http.StatusFound)
-		case "/Zhaoyikaiii/deskflow-go/releases/tag/v0.2.2":
+		case "/Zhaoyikaiii/seam/releases/latest":
+			http.Redirect(w, r, "/Zhaoyikaiii/seam/releases/tag/v0.2.2", http.StatusFound)
+		case "/Zhaoyikaiii/seam/releases/tag/v0.2.2":
 			w.WriteHeader(http.StatusOK)
-		case "/Zhaoyikaiii/deskflow-go/releases.atom":
+		case "/Zhaoyikaiii/seam/releases.atom":
 			_, _ = w.Write([]byte(atomXML))
-		case "/Zhaoyikaiii/deskflow-go/releases/download/v0.2.2/SHA256SUMS.txt":
+		case "/Zhaoyikaiii/seam/releases/download/v0.2.2/SHA256SUMS.txt":
 			_, _ = fmt.Fprintf(w, "%s  %s\n", sumHex, asset)
-		case "/Zhaoyikaiii/deskflow-go/releases/download/v0.2.2/" + asset:
+		case "/Zhaoyikaiii/seam/releases/download/v0.2.2/" + asset:
 			_, _ = w.Write(zipBytes)
 		default:
 			http.NotFound(w, r)
@@ -88,7 +88,7 @@ func TestCheckAndInstallByTagWithChecksum(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	targetExe := filepath.Join(dir, "Deskflow Go.exe")
+	targetExe := filepath.Join(dir, "Seam.exe")
 	if err := os.WriteFile(targetExe, []byte("old-binary-v0.2.1"), 0o755); err != nil {
 		t.Fatal(err)
 	}

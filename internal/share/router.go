@@ -5,8 +5,8 @@ package share
 import (
 	"sync"
 
-	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/protocol"
+	"seam/internal/desktop"
+	"seam/internal/protocol"
 )
 
 type peer struct {

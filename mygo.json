@@ -1,14 +1,14 @@
 {
-  "name": "Deskflow Go",
-  "identifier": "app.deskflow.go",
-  "slug": "deskflow-go-desktop",
-  "version": "0.2.2",
-  "main": "./cmd/deskflow-desktop",
-  "icon": "cmd/deskflow-desktop/icon.png",
+  "name": "Seam",
+  "identifier": "app.seam.desktop",
+  "slug": "seam",
+  "version": "0.3.0",
+  "main": "./cmd/seam",
+  "icon": "cmd/seam/icon.png",
   "bindings": "frontend/src/generated.ts",
   "buildCommand": "npm --prefix frontend run build",
   "frontendDist": "frontend/dist",
-  "out": "bin/desktop-panel",
+  "out": "bin/seam",
   "devUrl": "http://127.0.0.1:5184",
   "devCommand": "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5184 --strictPort",
   "macos": {
@@ -16,7 +16,7 @@
       "LSUIElement": true,
       "CFBundleDevelopmentRegion": "en",
       "CFBundleLocalizations": ["en", "zh-CN"],
-      "NSLocalNetworkUsageDescription": "Deskflow Go discovers and connects to your other computers on the local network."
+      "NSLocalNetworkUsageDescription": "Seam discovers and connects to your other computers on the local network."
     }
   }
 }

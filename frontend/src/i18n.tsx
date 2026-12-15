@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 
 export type Lang = "zh" | "en";
 
-const STORAGE_KEY = "deskflow.lang";
+const STORAGE_KEY = "seam.lang";
 
 const dict = {
   zh: {
@@ -83,7 +83,7 @@ const dict = {
     "palette.cmd.disconnectAllSub": "断开当前互联（仍保持局域网可被发现）",
     "palette.cmd.switchLang": "Switch to English",
     "palette.cmd.switchLangSub": "将界面语言切换为英文 (English)",
-    "palette.cmd.quit": "退出 Deskflow Go",
+    "palette.cmd.quit": "退出 Seam",
     "palette.cmd.quitSub": "结束后台发现并关闭托盘",
 
     // Pair banners
@@ -142,7 +142,7 @@ const dict = {
     "matrix.gestureOff": "已关闭",
     "matrix.gestureDesc": "Win / Mac 触控板三指滑动自动映射到光标所在电脑的对应系统动作",
     "matrix.gestureLocal": "同时接管本机",
-    "matrix.gestureLocalTip": "如果在系统设置中关闭了自带三指手势，勾选后本机也由 Deskflow Go 统一响应",
+    "matrix.gestureLocalTip": "如果在系统设置中关闭了自带三指手势，勾选后本机也由 Seam 统一响应",
     "matrix.gestureUp": "三指上滑",
     "matrix.gestureDown": "三指下滑",
     "matrix.gestureLeft": "三指左滑",
@@ -235,7 +235,7 @@ const dict = {
     "devices.cancelReq": "取消请求",
     "devices.manualConnected": "已通过手动地址互联",
     "devices.emptyTitle": "正在自动搜索同一局域网下的设备…",
-    "devices.emptyDesc": "在另一台电脑（Mac / Windows）打开 Deskflow Go，它会自动出现在这里，点击「发起连接」对端确认即可互联。",
+    "devices.emptyDesc": "在另一台电脑（Mac / Windows）打开 Seam，它会自动出现在这里，点击「发起连接」对端确认即可互联。",
     "devices.localAddr": "本机地址：",
     "devices.noIP": "未检测到局域网 IP",
     "devices.clipboard": "共享剪贴板",
@@ -331,7 +331,7 @@ const dict = {
     "update.err.checksumMismatch": "SHA-256 校验失败，安装包可能损坏，已拒绝安装。",
     "update.cmd.check": "检查软件更新（GitHub Tag）",
     "update.cmd.checkHint": "当前版本 {tag} · 检测最新 Release Tag",
-    "update.cmd.install": "更新 Deskflow Go 到 {tag}",
+    "update.cmd.install": "更新 Seam 到 {tag}",
     "update.cmd.installHint": "下载并校验 SHA-256 后原地更新",
     "update.cmd.restart": "重启以应用更新 {tag}",
     "update.cmd.restartHint": "新版本已就绪，点击立即重启",
@@ -460,7 +460,7 @@ const dict = {
     "palette.cmd.disconnectAllSub": "Close active links while staying discoverable on LAN",
     "palette.cmd.switchLang": "切换为中文 (Chinese)",
     "palette.cmd.switchLangSub": "Switch interface language to Simplified Chinese",
-    "palette.cmd.quit": "Quit Deskflow Go",
+    "palette.cmd.quit": "Quit Seam",
     "palette.cmd.quitSub": "Stop background discovery and quit tray app",
 
     // Pair banners
@@ -519,7 +519,7 @@ const dict = {
     "matrix.gestureOff": "Off",
     "matrix.gestureDesc": "3-finger swipes on Windows or macOS trackpads trigger native actions on whichever screen holds the cursor",
     "matrix.gestureLocal": "Handle Local",
-    "matrix.gestureLocalTip": "Enable if you disabled OS 3-finger gestures so Deskflow Go handles both local and remote screens",
+    "matrix.gestureLocalTip": "Enable if you disabled OS 3-finger gestures so Seam handles both local and remote screens",
     "matrix.gestureUp": "3-Finger Up",
     "matrix.gestureDown": "3-Finger Down",
     "matrix.gestureLeft": "3-Finger Left",
@@ -612,7 +612,7 @@ const dict = {
     "devices.cancelReq": "Cancel",
     "devices.manualConnected": "Connected via manual address",
     "devices.emptyTitle": "Searching for devices on your local network…",
-    "devices.emptyDesc": "Open Deskflow Go on another Mac or Windows PC on the same LAN. It will appear here for 1-click pairing.",
+    "devices.emptyDesc": "Open Seam on another Mac or Windows PC on the same LAN. It will appear here for 1-click pairing.",
     "devices.localAddr": "Local Address: ",
     "devices.noIP": "No IPv4 address detected",
     "devices.clipboard": "Shared Clipboard",
@@ -708,7 +708,7 @@ const dict = {
     "update.err.checksumMismatch": "SHA-256 verification failed; update aborted.",
     "update.cmd.check": "Check for Updates (GitHub Tags)",
     "update.cmd.checkHint": "Current {tag} · check latest release tag",
-    "update.cmd.install": "Update Deskflow Go to {tag}",
+    "update.cmd.install": "Update Seam to {tag}",
     "update.cmd.installHint": "Download, verify SHA-256, and stage update",
     "update.cmd.restart": "Restart to Apply {tag}",
     "update.cmd.restartHint": "Staged update is ready to launch",

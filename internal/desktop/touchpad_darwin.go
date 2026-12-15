@@ -11,7 +11,7 @@ import (
 	"time"
 	"unsafe"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 
 	"github.com/ebitengine/purego"
 )

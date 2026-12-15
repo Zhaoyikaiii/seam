@@ -9,7 +9,7 @@ import (
 	"time"
 	"unsafe"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 const (
@@ -166,7 +166,7 @@ var (
 )
 
 func openWinTouchpad(module uintptr, onGesture func(uint16)) *winTouchpad {
-	className, _ := syscall.UTF16PtrFromString("DeskflowGoTouchpadSink")
+	className, _ := syscall.UTF16PtrFromString("SeamTouchpadSink")
 	if !touchpadClassOnce {
 		wc := wndClassExW{
 			size:      uint32(unsafe.Sizeof(wndClassExW{})),

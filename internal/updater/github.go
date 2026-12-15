@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	DefaultRepo    = "Zhaoyikaiii/deskflow-go"
+	DefaultRepo    = "Zhaoyikaiii/seam"
 	DefaultBaseURL = "https://github.com"
 
 	maxAtomBytes     = 2 << 20 // 2 MiB
@@ -88,7 +88,7 @@ func (m *Manager) doRequest(ctx context.Context, method, rawURL string) (*http.R
 		cancel()
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "deskflow-go-updater")
+	req.Header.Set("User-Agent", "seam-updater")
 	timer := time.AfterFunc(headerTimeout, cancel)
 	resp, err := m.httpClient.Do(req)
 	if !timer.Stop() {
@@ -314,7 +314,7 @@ func parseAtomChanges(raw, tag string) []string {
 		if skipSection {
 			continue
 		}
-		if lower == "what's new" || lower == "what’s new" || lower == "highlights" || lower == "deskflow go "+strings.ToLower(tag) {
+		if lower == "what's new" || lower == "what’s new" || lower == "highlights" || lower == "seam "+strings.ToLower(tag) {
 			continue
 		}
 		if strings.HasPrefix(lower, "full changelog:") || strings.HasPrefix(lower, "full changelog :") {

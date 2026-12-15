@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"deskflow-go/internal/protocol"
+	"seam/internal/protocol"
 )
 
 // TouchContact represents one active finger on a touchpad in normalized [0..1]

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"deskflow-go/internal/desktop"
-	"deskflow-go/internal/matrix"
-	"deskflow-go/internal/protocol"
-	"deskflow-go/internal/share"
+	"seam/internal/desktop"
+	"seam/internal/matrix"
+	"seam/internal/protocol"
+	"seam/internal/share"
 )
 
 type stubDesktop struct{ bounds protocol.Rect }

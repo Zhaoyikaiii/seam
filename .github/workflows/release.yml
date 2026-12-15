@@ -70,21 +70,21 @@ jobs:
           export PATH="$(go env GOPATH)/bin:$PATH"
           SIGN_ID="${APPLE_SIGNING_IDENTITY:--}"
           mygo build -o build -version "${GITHUB_REF_NAME}" -platform darwin/arm64,windows/amd64 -sign "${SIGN_ID}" -skip-dmg -skip-installer
-          codesign --verify --deep --strict "build/darwin-arm64/Deskflow Go.app"
+          codesign --verify --deep --strict "build/darwin-arm64/Seam.app"
 
       - name: Package release archives and checksums
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          (cd build/darwin-arm64 && ditto -c -k --sequesterRsrc --keepParent "Deskflow Go.app" "../DeskflowGo-${VERSION}-macOS-arm64.zip")
-          (cd build/windows-amd64 && zip -q "../DeskflowGo-${VERSION}-Windows-x64.zip" "Deskflow Go.exe")
-          (cd build && shasum -a 256 "DeskflowGo-${VERSION}-macOS-arm64.zip" "DeskflowGo-${VERSION}-Windows-x64.zip" > SHA256SUMS.txt)
+          (cd build/darwin-arm64 && ditto -c -k --sequesterRsrc --keepParent "Seam.app" "../Seam-${VERSION}-macOS-arm64.zip")
+          (cd build/windows-amd64 && zip -q "../Seam-${VERSION}-Windows-x64.zip" "Seam.exe")
+          (cd build && shasum -a 256 "Seam-${VERSION}-macOS-arm64.zip" "Seam-${VERSION}-Windows-x64.zip" > SHA256SUMS.txt)
           cat build/SHA256SUMS.txt
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            build/DeskflowGo-*.zip
+            build/Seam-*.zip
             build/SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -119,8 +119,8 @@ jobs:
             echo '```'
           } > "$NOTES_FILE"
           gh release create "${GITHUB_REF_NAME}" \
-            "build/DeskflowGo-${VERSION}-macOS-arm64.zip" \
-            "build/DeskflowGo-${VERSION}-Windows-x64.zip" \
+            "build/Seam-${VERSION}-macOS-arm64.zip" \
+            "build/Seam-${VERSION}-Windows-x64.zip" \
             "build/SHA256SUMS.txt" \
-            --title "Deskflow Go ${GITHUB_REF_NAME}" \
+            --title "Seam ${GITHUB_REF_NAME}" \
             --notes-file "$NOTES_FILE"
