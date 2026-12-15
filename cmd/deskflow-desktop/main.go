@@ -9,9 +9,19 @@ import (
 	"path/filepath"
 
 	"deskflow-go/internal/desktopapp"
+	"deskflow-go/internal/updater"
 
 	"github.com/egoist/mygo"
 )
+
+const fallbackAppVersion = "0.2.1"
+
+func resolveAppVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return fallbackAppVersion
+}
 
 func main() {
 	profile := flag.String("profile", "", "use a separate Deskflow Go settings directory")
@@ -28,6 +38,7 @@ func run(profile string) error {
 		if !mygo.App.RequestSingleInstanceLock() {
 			return nil
 		}
+		updater.CleanLeftovers()
 		mygo.App.OnSecondInstance(func([]string, string) { panel.show() })
 		data, err := os.UserConfigDir()
 		if err != nil {
@@ -40,6 +51,14 @@ func run(profile string) error {
 		return err
 	}
 	defer desktopapp.Shutdown(controller)
+	upd := updater.New(updater.Options{
+		CurrentVersion: resolveAppVersion(),
+		IsDev:          mygo.IsDev(),
+		OnQuit:         mygo.App.Quit,
+		OnRelaunch:     func() { mygo.App.Relaunch() },
+		OnOpenURL:      mygo.Shell.OpenExternal,
+	})
+	desktopapp.AttachUpdater(controller, upd)
 	mygo.Bind(controller, panel)
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		panel.quitting = true

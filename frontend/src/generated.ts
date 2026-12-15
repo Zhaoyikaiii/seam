@@ -155,6 +155,20 @@ export interface Preset {
   audio: AudioRoute;
 }
 
+export interface Release {
+  tag: string;
+  version: string;
+  assetName: string;
+  downloadUrl: string;
+  checksumsUrl: string;
+  releaseUrl: string;
+  publishedAt?: string;
+  notes?: string;
+  changes?: string[];
+  isNewer: boolean;
+  isCurrent: boolean;
+}
+
 export interface RoutingState {
   pointer: PointerRoute;
   keyboard: KeyboardRoute;
@@ -169,6 +183,23 @@ export interface ScreenRect {
   y: number;
   w: number;
   h: number;
+}
+
+export interface State {
+  currentVersion: string;
+  currentTag: string;
+  platform: string;
+  phase: string;
+  canInstall: boolean;
+  installDisabled?: string;
+  latest?: Release;
+  selected?: Release;
+  releases?: Release[];
+  downloadedBytes?: number;
+  totalBytes?: number;
+  progress?: number;
+  checkedAt?: number;
+  error?: string;
 }
 
 export interface Status {
@@ -191,6 +222,7 @@ export interface Status {
   activeLayoutId: string;
   audio: AudioMetrics;
   leader: LeaderState;
+  update: State;
   records: DesktopappRecord[];
 }
 
@@ -212,6 +244,8 @@ export const Controller = {
   applyPreset: bind<[string], RoutingState>("Controller.ApplyPreset", (id: string) => [id]),
   /** CancelConnect cancels an in-progress outgoing connection or approval wait. */
   cancelConnect: bind<[], void>("Controller.CancelConnect", () => []),
+  /** CheckForUpdates queries GitHub releases and tags to detect newer versions. */
+  checkForUpdates: bind<[], State>("Controller.CheckForUpdates", () => []),
   /** ConnectPeer initiates a 1-click encrypted connection to a discovered or manual LAN device. */
   connectPeer: bind<[string, string, string], void>("Controller.ConnectPeer", (address: string, fingerprint: string, name: string) => [address, fingerprint, name]),
   copyFingerprint: bind<[], void>("Controller.CopyFingerprint", () => []),
@@ -223,6 +257,10 @@ export const Controller = {
   disconnectPeer: bind<[string], void>("Controller.DisconnectPeer", (name: string) => [name]),
   /** ForgetTrusted removes a previously paired device from the trusted list. */
   forgetTrusted: bind<[string], void>("Controller.ForgetTrusted", (fingerprint: string) => [fingerprint]),
+  /** InstallUpdateTag pulls and verifies the release archive for tag (or latest if empty). */
+  installUpdateTag: bind<[string], State>("Controller.InstallUpdateTag", (tag: string) => [tag]),
+  /** OpenReleasePage opens the GitHub Release page for tag (or latest) in the default browser. */
+  openReleasePage: bind<[string], void>("Controller.OpenReleasePage", (tag: string) => [tag]),
   panelShortcut: bind<[], string>("Controller.PanelShortcut", () => []),
   /** RefreshDiscovery sends an immediate LAN discovery probe. */
   refreshDiscovery: bind<[], void>("Controller.RefreshDiscovery", () => []),
@@ -230,6 +268,8 @@ export const Controller = {
   rejectPair: bind<[string], void>("Controller.RejectPair", (id: string) => [id]),
   /** ResetKeymap restores the streamlined default pointer/audio Leader bindings. */
   resetKeymap: bind<[], Keymap>("Controller.ResetKeymap", () => []),
+  /** RestartToUpdate completes a staged update and relaunches the desktop app. */
+  restartToUpdate: bind<[], void>("Controller.RestartToUpdate", () => []),
   /** RunBinding executes any configured command binding by ID (works live or offline). */
   runBinding: bind<[string], RoutingState>("Controller.RunBinding", (id: string) => [id]),
   save: bind<[Config], void>("Controller.Save", (cfg: Config) => [cfg]),
@@ -245,6 +285,8 @@ export const Controller = {
   /** Stop disconnects all peers and stops background services (called on app quit or tray Stop). */
   stop: bind<[], void>("Controller.Stop", () => []),
   updatePanelShortcut: bind<[string], string>("Controller.UpdatePanelShortcut", (chord: string) => [chord]),
+  /** UpdateState returns the current release-tag update status. */
+  updateState: bind<[], State>("Controller.UpdateState", () => []),
   workspace: bind<[], Workspace>("Controller.Workspace", () => []),
 } as const;
 

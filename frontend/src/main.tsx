@@ -2,8 +2,8 @@ import { useEffect, useEffectEvent, useId, useState, type FormEvent } from "reac
 import { createRoot } from "react-dom/client";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CircleAlert, CircleCheck, Clipboard,
-  Command as CommandIcon, Globe, Keyboard, Laptop, LayoutGrid, Link2, ListChecks, LogOut,
-  Monitor, MousePointer2, Pencil, Plus, Radar, RefreshCw, Save,
+  Command as CommandIcon, Download, Globe, Keyboard, Laptop, LayoutGrid, Link2, ListChecks, LogOut,
+  Monitor, MousePointer2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Save,
   Sliders, Sparkles, Trash2, Unplug, Volume2, X,
 } from "lucide-react";
 import "./styles.css";
@@ -19,6 +19,7 @@ import { KeymapEditor, describeBindingAction, formatBindingKeys } from "./Keymap
 import { formatChordText, isMacOS, primaryModKey } from "./keys";
 import { MiniLayoutPreview, describeRectRelation } from "./LayoutPreview";
 import { RoutingMatrix, formatRouteTarget } from "./RoutingMatrix";
+import { UpdatePanel } from "./UpdatePanel";
 import {
   applyScreenRect, availableCell, getScreenRelation, placeScreenSideAlign,
   resolveLayoutRectsForStatus, updateScreenResolution, validateLayout, validateName,
@@ -579,6 +580,48 @@ function App() {
     catch (error) { notify(errorText(error), true); }
   }
 
+  async function checkUpdates() {
+    try {
+      const st = await Controller.checkForUpdates();
+      setStatus((cur) => cur && { ...cur, update: st });
+      if (st.latest?.isNewer) {
+        notify(t("update.toast.checkedNew", { tag: st.latest.tag }));
+      } else {
+        notify(t("update.toast.upToDate", { tag: st.currentTag || "v0.2.1" }));
+      }
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function installUpdateTag(tag: string) {
+    try {
+      const st = await Controller.installUpdateTag(tag);
+      setStatus((cur) => cur && { ...cur, update: st });
+      if (st.phase === "ready") {
+        notify(t("update.toast.ready", { tag: st.selected?.tag || tag }));
+      }
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function restartToUpdate() {
+    try {
+      await Controller.restartToUpdate();
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function openReleasePage(tag: string) {
+    try {
+      await Controller.openReleasePage(tag);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
   const summary = (
     <span className={`status-pill ${connections > 0 ? "success" : outgoing ? "pending" : ""}`}>
       <i />
@@ -786,6 +829,47 @@ function App() {
       tone: "neutral",
       searchOnly: true,
       run: handleToggleLang,
+    },
+    ...(status.update?.phase === "ready"
+      ? [{
+          id: "restart-update",
+          section: t("palette.section.workspace"),
+          title: t("update.cmd.restart", { tag: status.update.selected?.tag || status.update.latest?.tag || "" }),
+          hint: t("update.cmd.restartHint"),
+          keywords: "update upgrade restart tag release 更新 升级 重启",
+          icon: RotateCcw,
+          tone: "green" as const,
+          run: () => void restartToUpdate(),
+        }]
+      : status.update?.latest?.isNewer
+        ? [{
+            id: "install-latest-update",
+            section: t("palette.section.workspace"),
+            title: t("update.cmd.install", { tag: status.update.latest.tag }),
+            hint: t("update.cmd.installHint"),
+            keywords: `update upgrade download tag release 更新 升级 下载 ${status.update.latest.tag}`,
+            icon: Download,
+            tone: "green" as const,
+            run: () => {
+              if (status.update.canInstall) {
+                setTab("activity");
+                void installUpdateTag(status.update.latest!.tag);
+              } else {
+                void openReleasePage(status.update.latest!.tag);
+              }
+            },
+          }]
+        : []),
+    {
+      id: "check-updates",
+      section: t("palette.section.workspace"),
+      title: t("update.cmd.check"),
+      hint: t("update.cmd.checkHint", { tag: status.update?.currentTag || "v0.2.1" }),
+      keywords: "update check version tag release github 更新 检查 版本",
+      icon: RefreshCw,
+      tone: "neutral",
+      searchOnly: true,
+      run: () => { setTab("activity"); void checkUpdates(); },
     },
     {
       id: "disconnect-all",
@@ -1143,31 +1227,40 @@ function App() {
               )}
 
               {tab === "activity" && (
-                <section className="panel activity-panel">
-                  <div className="panel-header">
-                    <div className="panel-title">
-                      <h2>{t("activity.title")}</h2>
-                      <span className="count-badge">{t("keymap.count", { n: status.records.length })}</span>
+                <div className="activity-view">
+                  <UpdatePanel
+                    update={status.update ?? { currentVersion: "0.2.1", currentTag: "v0.2.1", platform: "", phase: "idle", canInstall: false }}
+                    onCheck={() => void checkUpdates()}
+                    onInstallTag={(tag) => void installUpdateTag(tag)}
+                    onRestart={() => void restartToUpdate()}
+                    onOpenRelease={(tag) => void openReleasePage(tag)}
+                  />
+                  <section className="panel activity-panel">
+                    <div className="panel-header">
+                      <div className="panel-title">
+                        <h2>{t("activity.title")}</h2>
+                        <span className="count-badge">{t("keymap.count", { n: status.records.length })}</span>
+                      </div>
                     </div>
-                  </div>
-                  {status.records.length ? (
-                    <ol className="activity-list">
-                      {status.records.slice().reverse().map((record, index) => (
-                        <li key={`${record.time}-${index}`}>
-                          <time>{record.time}</time>
-                          <i className={`record-dot ${record.level}`} />
-                          <span>{record.text}</span>
-                        </li>
-                      ))}
-                    </ol>
-                  ) : (
-                    <div className="empty-activity">
-                      <ListChecks size={24} strokeWidth={1.6} />
-                      <h3>{t("activity.emptyTitle")}</h3>
-                      <p>{t("activity.emptyDesc")}</p>
-                    </div>
-                  )}
-                </section>
+                    {status.records.length ? (
+                      <ol className="activity-list">
+                        {status.records.slice().reverse().map((record, index) => (
+                          <li key={`${record.time}-${index}`}>
+                            <time>{record.time}</time>
+                            <i className={`record-dot ${record.level}`} />
+                            <span>{record.text}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <div className="empty-activity">
+                        <ListChecks size={24} strokeWidth={1.6} />
+                        <h3>{t("activity.emptyTitle")}</h3>
+                        <p>{t("activity.emptyDesc")}</p>
+                      </div>
+                    )}
+                  </section>
+                </div>
               )}
             </div>
           </main>
@@ -1188,6 +1281,18 @@ function App() {
                   <span className="footer-sep" />
                 </>
               )}
+              <button
+                type="button"
+                className={`lang-chip ${status.update?.phase === "ready" || status.update?.latest?.isNewer ? "update-ready" : ""}`}
+                title={t("update.title")}
+                onClick={() => setTab("activity")}
+              >
+                {status.update?.phase === "ready"
+                  ? `↻ ${status.update.selected?.tag || status.update.latest?.tag}`
+                  : status.update?.latest?.isNewer
+                    ? `↑ ${status.update.latest.tag}`
+                    : (status.update?.currentTag || "v0.2.1")}
+              </button>
               <button type="button" className="lang-chip" title={t("footer.langTitle")} onClick={handleToggleLang}>
                 {t("footer.langLabel")}
               </button>

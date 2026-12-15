@@ -2541,6 +2541,113 @@ h2 {
   line-height: 1.4;
 }
 
+.activity-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.update-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.update-tag-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tag-input {
+  height: 26px;
+  width: 148px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-family: var(--mono);
+  outline: none;
+}
+.tag-input:focus {
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.update-progress-bar {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--green);
+  transition: width 0.15s ease;
+}
+.update-progress-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-changes {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.update-changes li {
+  margin: 1px 0;
+}
+
+.update-note {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--quiet);
+  line-height: 1.4;
+}
+.update-note.error {
+  color: var(--accent);
+}
+
+.lang-chip.update-ready {
+  border-color: rgba(61, 214, 140, 0.45);
+  background: rgba(61, 214, 140, 0.12);
+  color: var(--green);
+}
+
+.mini-badge.danger {
+  color: var(--accent);
+  background: rgba(255, 99, 99, 0.12);
+  border-color: rgba(255, 99, 99, 0.3);
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
 /* Responsive */
 @media (max-width: 720px) {
   .layout-columns, .connection-columns { grid-template-columns: minmax(0, 1fr); }

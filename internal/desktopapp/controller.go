@@ -24,6 +24,7 @@ import (
 	"deskflow-go/internal/matrix"
 	"deskflow-go/internal/share"
 	"deskflow-go/internal/transport"
+	"deskflow-go/internal/updater"
 
 	"github.com/egoist/mygo"
 )
@@ -91,8 +92,9 @@ type Status struct {
 	Layout         share.Layout            `json:"layout"`
 	ActiveLayoutID string                  `json:"activeLayoutId"`
 	Audio          matrix.AudioMetrics     `json:"audio"`
-	Leader        matrix.LeaderState      `json:"leader"`
-	Records       []Record                `json:"records"`
+	Leader         matrix.LeaderState      `json:"leader"`
+	Update         updater.State           `json:"update"`
+	Records        []Record                `json:"records"`
 }
 
 type Workspace struct {
@@ -121,6 +123,8 @@ type Controller struct {
 	outgoingCancel      context.CancelFunc
 	reqSeq              atomic.Uint64
 	openPanel           func()
+	upd                 *updater.Manager
+	updCancel           context.CancelFunc
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -476,6 +480,9 @@ func (c *Controller) snapshot() Status {
 		status.Outgoing = nil
 	}
 	status.Records = slices.Clone(status.Records)
+	if c.upd != nil {
+		status.Update = c.upd.State()
+	}
 	return status
 }
 
@@ -966,13 +973,109 @@ func (c *Controller) Stop() {
 	c.DisconnectAll()
 }
 
+// AttachUpdater wires the GitHub tag updater into the controller and begins
+// periodic silent release checks in the background.
+func AttachUpdater(c *Controller, upd *updater.Manager) {
+	if c == nil || upd == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.mu.Lock()
+	if c.updCancel != nil {
+		c.updCancel()
+	}
+	c.upd = upd
+	c.updCancel = cancel
+	c.mu.Unlock()
+	go upd.RunBackground(ctx)
+}
+
+// UpdateState returns the current release-tag update status.
+func (c *Controller) UpdateState() updater.State {
+	c.mu.Lock()
+	upd := c.upd
+	c.mu.Unlock()
+	if upd == nil {
+		return updater.State{Phase: "idle"}
+	}
+	return upd.State()
+}
+
+// CheckForUpdates queries GitHub releases and tags to detect newer versions.
+func (c *Controller) CheckForUpdates() (updater.State, error) {
+	c.mu.Lock()
+	upd := c.upd
+	c.mu.Unlock()
+	if upd == nil {
+		return updater.State{Phase: "error", Error: "updater_unavailable"}, errors.New("更新服务不可用")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	st, err := upd.Check(ctx)
+	if err == nil && st.Latest != nil {
+		c.mu.Lock()
+		if st.Latest.IsNewer {
+			c.record("info", fmt.Sprintf("发现新版本 %s（当前 %s）", st.Latest.Tag, st.CurrentTag))
+		} else {
+			c.record("info", fmt.Sprintf("当前已是最新版本 %s", st.CurrentTag))
+		}
+		c.mu.Unlock()
+	}
+	return st, err
+}
+
+// InstallUpdateTag pulls and verifies the release archive for tag (or latest if empty).
+func (c *Controller) InstallUpdateTag(tag string) (updater.State, error) {
+	c.mu.Lock()
+	upd := c.upd
+	c.mu.Unlock()
+	if upd == nil {
+		return updater.State{Phase: "error", Error: "updater_unavailable"}, errors.New("更新服务不可用")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	st, err := upd.InstallTag(ctx, tag)
+	if err == nil && st.Selected != nil {
+		c.mu.Lock()
+		c.record("success", fmt.Sprintf("已下载并校验 %s，重启后生效", st.Selected.Tag))
+		c.mu.Unlock()
+	}
+	return st, err
+}
+
+// RestartToUpdate completes a staged update and relaunches the desktop app.
+func (c *Controller) RestartToUpdate() error {
+	c.mu.Lock()
+	upd := c.upd
+	c.mu.Unlock()
+	if upd == nil {
+		return errors.New("更新服务不可用")
+	}
+	return upd.Restart()
+}
+
+// OpenReleasePage opens the GitHub Release page for tag (or latest) in the default browser.
+func (c *Controller) OpenReleasePage(tag string) error {
+	c.mu.Lock()
+	upd := c.upd
+	c.mu.Unlock()
+	if upd == nil {
+		return errors.New("更新服务不可用")
+	}
+	return upd.OpenReleasePage(tag)
+}
+
 // Shutdown stops all background listeners, discovery, and peer connections on app exit.
 func Shutdown(c *Controller) {
 	c.CancelConnect()
 	c.mu.Lock()
 	cancel := c.bgCancel
 	done := c.bgDone
+	updCancel := c.updCancel
 	c.mu.Unlock()
+	if updCancel != nil {
+		updCancel()
+	}
 	if cancel != nil {
 		cancel()
 	}
