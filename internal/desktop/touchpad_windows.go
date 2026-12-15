@@ -5,6 +5,7 @@
 package desktop
 
 import (
+	"math"
 	"syscall"
 	"time"
 	"unsafe"
@@ -143,12 +144,13 @@ type touchpadDeviceInfo struct {
 }
 
 type winTouchpad struct {
-	hwnd      uintptr
-	devices   map[uintptr]*touchpadDeviceInfo
-	rec       GestureRecognizer
-	pending   []TouchContact
-	expected  int
-	onGesture func(uint16)
+	hwnd     uintptr
+	devices  map[uintptr]*touchpadDeviceInfo
+	rec      GestureRecognizer
+	pending  []TouchContact
+	expected int
+	onFrame  func([]TouchContact, time.Time)
+	reverse  bool
 }
 
 var (
@@ -165,7 +167,7 @@ var (
 	})
 )
 
-func openWinTouchpad(module uintptr, onGesture func(uint16)) *winTouchpad {
+func openWinTouchpad(module uintptr, onFrame func([]TouchContact, time.Time)) *winTouchpad {
 	className, _ := syscall.UTF16PtrFromString("SeamTouchpadSink")
 	if !touchpadClassOnce {
 		wc := wndClassExW{
@@ -203,9 +205,10 @@ func openWinTouchpad(module uintptr, onGesture func(uint16)) *winTouchpad {
 		return nil
 	}
 	return &winTouchpad{
-		hwnd:      hwnd,
-		devices:   make(map[uintptr]*touchpadDeviceInfo),
-		onGesture: onGesture,
+		hwnd:    hwnd,
+		devices: make(map[uintptr]*touchpadDeviceInfo),
+		onFrame: onFrame,
+		reverse: reverseTouchpadScroll(),
 	}
 }
 
@@ -372,7 +375,7 @@ func (tp *winTouchpad) parseReport(info *touchpadDeviceInfo, report []byte, now 
 	}
 
 	var frame []TouchContact
-	if info.hasCountField && tp.expected > 0 {
+	if info.hasCountField && tp.expected > len(info.slots) {
 		tp.pending = append(tp.pending, batch...)
 		if len(tp.pending) < tp.expected && len(batch) > 0 {
 			return // wait for continuation packet of same multi-touch frame
@@ -381,11 +384,92 @@ func (tp *winTouchpad) parseReport(info *touchpadDeviceInfo, report []byte, now 
 		tp.expected = 0
 	} else {
 		frame = batch
+		tp.expected = 0
 	}
 
-	if gesture := tp.rec.Feed(frame, now); gesture != 0 && tp.onGesture != nil {
-		tp.onGesture(gesture)
+	tp.onFrame(frame, now)
+}
+
+func (d *winDesktop) touchpadFrame(frame []TouchContact, now time.Time) {
+	if d.capturePointer {
+		if delta := d.scroll.feed(frame, now, d.touchpad.reverse); delta != (protocol.Point{}) {
+			d.decide(protocol.Event{Kind: protocol.Wheel, Point: delta})
+		}
 	}
+	if gesture := d.touchpad.rec.Feed(frame, now); gesture != 0 {
+		d.decide(protocol.Event{Kind: protocol.Gesture, Key: gesture, Local: true})
+	}
+}
+
+func reverseTouchpadScroll() bool {
+	path, _ := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad`)
+	var key syscall.Handle
+	if syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, path, 0, syscall.KEY_QUERY_VALUE, &key) != nil {
+		return false
+	}
+	defer syscall.RegCloseKey(key)
+	name, _ := syscall.UTF16PtrFromString("ScrollDirection")
+	var value, kind uint32
+	size := uint32(4)
+	err := syscall.RegQueryValueEx(key, name, nil, &kind, (*byte)(unsafe.Pointer(&value)), &size)
+	return err == nil && kind == syscall.REG_DWORD && size == 4 && value == 1
+}
+
+// Precision touchpads can pan the foreground app without producing any
+// low-level mouse wheel events. Use the first source that produces scroll
+// for each two-finger stroke, leaving local panning entirely to Windows.
+type twoFingerScroll struct {
+	first, second TouchContact
+	last          time.Time
+	wheelAt       time.Time
+	raw, native   bool
+	x, y          float64
+}
+
+func (s *twoFingerScroll) duplicateWheel(now time.Time) bool {
+	if now.Sub(s.last) < 80*time.Millisecond {
+		if s.raw {
+			return true
+		}
+		s.native = true
+	}
+	s.wheelAt = now
+	return false
+}
+
+func (s *twoFingerScroll) feed(frame []TouchContact, now time.Time, reverse bool) protocol.Point {
+	if len(frame) != 2 {
+		*s = twoFingerScroll{}
+		return protocol.Point{}
+	}
+	a, b := frame[0], frame[1]
+	if a.ID > b.ID {
+		a, b = b, a
+	}
+	if now.Sub(s.last) > 100*time.Millisecond || a.ID != s.first.ID || b.ID != s.second.ID {
+		*s = twoFingerScroll{first: a, second: b, last: now, native: now.Sub(s.wheelAt) < 30*time.Millisecond}
+		return protocol.Point{}
+	}
+	dx1, dy1 := a.X-s.first.X, a.Y-s.first.Y
+	dx2, dy2 := b.X-s.second.X, b.Y-s.second.Y
+	s.first, s.second, s.last = a, b, now
+	if s.native || dx1*dx2+dy1*dy2 < 0 { // opposing fingers indicate a pinch
+		return protocol.Point{}
+	}
+	// Contact coordinates are fractions of the pad. Preserve fractional
+	// travel between frames and send complete wheel steps to the peer.
+	s.x -= (dx1 + dx2) * 40
+	s.y += (dy1 + dy2) * 25
+	x, y := math.Trunc(s.x), math.Trunc(s.y)
+	s.x -= x
+	s.y -= y
+	if x != 0 || y != 0 {
+		s.raw = true
+	}
+	if reverse {
+		x, y = -x, -y
+	}
+	return protocol.Point{X: int(x) * 120, Y: int(y) * 120}
 }
 
 func injectWinGesture(action uint16) error {

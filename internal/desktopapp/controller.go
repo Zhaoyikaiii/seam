@@ -31,6 +31,7 @@ import (
 
 type DeviceStatus struct {
 	OS           string `json:"os"`
+	RTTMillis    float64 `json:"rttMs"`
 	Width        int    `json:"width"`
 	Height       int    `json:"height"`
 	AudioCapture bool   `json:"audioCapture"`
@@ -76,6 +77,7 @@ type Record struct {
 type Status struct {
 	Phase         string                  `json:"phase"`
 	Focus         string                  `json:"focus"`
+	ActivePointer string                  `json:"activePointer"`
 	KeyboardFocus string                  `json:"keyboardFocus"`
 	Error         string                  `json:"error"`
 	Address       string                  `json:"address"`
@@ -399,23 +401,30 @@ func (c *Controller) authorizeIncoming(ctx context.Context, req matrix.PairReque
 }
 
 func (c *Controller) Workspace() Workspace {
+	status := c.Status()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return Workspace{c.config.clone(), c.pin, slices.Clone(c.ips), c.snapshot()}
+	return Workspace{c.config.clone(), c.pin, slices.Clone(c.ips), status}
 }
 
 func (c *Controller) Status() Status {
+	// Focus notifications take the controller lock from inside the node.
+	// Polling must never hold the controller lock while waiting on the node.
+	c.mu.Lock()
+	node := c.node
+	c.mu.Unlock()
+	var snap matrix.Snapshot
+	if node != nil {
+		snap = node.Snapshot()
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.snapshot()
-}
-
-func (c *Controller) snapshot() Status {
 	status := c.status
 	connectedNames := make(map[string]bool)
-	if c.node != nil {
-		snap := c.node.Snapshot()
+	if node != nil && c.node == node {
 		status.Focus = snap.PointerFocus
+		status.ActivePointer = snap.ActivePointer
 		status.KeyboardFocus = snap.KeyboardFocus
 		status.Routing = snap.Routing
 		status.Layout = snap.Layout
@@ -427,6 +436,7 @@ func (c *Controller) snapshot() Status {
 			connectedNames[name] = true
 			peers[name] = DeviceStatus{
 				OS:           p.OS,
+				RTTMillis:    p.RTTMillis,
 				Width:        p.Width,
 				Height:       p.Height,
 				AudioCapture: p.AudioCapture,

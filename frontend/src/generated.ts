@@ -51,6 +51,7 @@ export interface DesktopappRecord {
 
 export interface DeviceStatus {
   os: string;
+  rttMs: number;
   width: number;
   height: number;
   audioCapture: boolean;
@@ -205,6 +206,7 @@ export interface State {
 export interface Status {
   phase: string;
   focus: string;
+  activePointer: string;
   keyboardFocus: string;
   error: string;
   address: string;

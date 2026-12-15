@@ -57,29 +57,32 @@ var (
 	darwinOnce sync.Once
 	darwinErr  error
 
-	axIsProcessTrusted               func() bool
-	cgMainDisplayID                  func() uint32
-	cgDisplayBounds                  func(uint32) cgRect
-	cgWarpMouseCursorPosition        func(cgPoint) int32
-	cgAssociateMouseCursor           func(bool) int32
-	cgEventTapCreate                 func(uint32, uint32, uint32, uint64, uintptr, uintptr) uintptr
-	cgEventTapEnable                 func(uintptr, bool)
-	cgEventGetIntegerValueField      func(uintptr, uint32) int64
-	cgEventSetIntegerValueField      func(uintptr, uint32, int64)
-	cgEventGetLocation               func(uintptr) cgPoint
-	cgEventGetFlags                  func(uintptr) uint64
-	cgEventSetFlags                  func(uintptr, uint64)
-	cgEventCreateMouseEvent          func(uintptr, uint32, cgPoint, uint32) uintptr
-	cgEventCreateKeyboardEvent       func(uintptr, uint16, bool) uintptr
-	cgEventCreateScrollWheelEvent    func(uintptr, uint32, uint32, int32, int32) uintptr
-	cgEventPost                      func(uint32, uintptr)
-	cfMachPortCreateRunLoopSource    func(uintptr, uintptr, int64) uintptr
-	cfRunLoopGetCurrent              func() uintptr
-	cfRunLoopAddSource               func(uintptr, uintptr, uintptr)
-	cfRunLoopRun                     func()
-	cfRunLoopStop                    func(uintptr)
-	cfRelease                        func(uintptr)
-	cfRunLoopCommonModes             uintptr
+	axIsProcessTrusted            func() bool
+	cgMainDisplayID               func() uint32
+	cgDisplayBounds               func(uint32) cgRect
+	cgWarpMouseCursorPosition     func(cgPoint) int32
+	cgAssociateMouseCursor        func(uint32) int32
+	cgDisplayHideCursor           func(uint32) int32
+	cgDisplayShowCursor           func(uint32) int32
+	cgEventTapCreate              func(uint32, uint32, uint32, uint64, uintptr, uintptr) uintptr
+	cgEventTapEnable              func(uintptr, bool)
+	cgEventCreate                 func(uintptr) uintptr
+	cgEventGetIntegerValueField   func(uintptr, uint32) int64
+	cgEventSetIntegerValueField   func(uintptr, uint32, int64)
+	cgEventGetLocation            func(uintptr) cgPoint
+	cgEventGetFlags               func(uintptr) uint64
+	cgEventSetFlags               func(uintptr, uint64)
+	cgEventCreateMouseEvent       func(uintptr, uint32, cgPoint, uint32) uintptr
+	cgEventCreateKeyboardEvent    func(uintptr, uint16, bool) uintptr
+	cgEventCreateScrollWheelEvent func(uintptr, uint32, uint32, int32, int32, int32) uintptr
+	cgEventPost                   func(uint32, uintptr)
+	cfMachPortCreateRunLoopSource func(uintptr, uintptr, int64) uintptr
+	cfRunLoopGetCurrent           func() uintptr
+	cfRunLoopAddSource            func(uintptr, uintptr, uintptr)
+	cfRunLoopRun                  func()
+	cfRunLoopStop                 func(uintptr)
+	cfRelease                     func(uintptr)
+	cfRunLoopCommonModes          uintptr
 )
 
 func loadDarwinFrameworks() error {
@@ -104,8 +107,11 @@ func loadDarwinFrameworks() error {
 		purego.RegisterLibFunc(&cgDisplayBounds, cg, "CGDisplayBounds")
 		purego.RegisterLibFunc(&cgWarpMouseCursorPosition, cg, "CGWarpMouseCursorPosition")
 		purego.RegisterLibFunc(&cgAssociateMouseCursor, cg, "CGAssociateMouseAndMouseCursorPosition")
+		purego.RegisterLibFunc(&cgDisplayHideCursor, cg, "CGDisplayHideCursor")
+		purego.RegisterLibFunc(&cgDisplayShowCursor, cg, "CGDisplayShowCursor")
 		purego.RegisterLibFunc(&cgEventTapCreate, cg, "CGEventTapCreate")
 		purego.RegisterLibFunc(&cgEventTapEnable, cg, "CGEventTapEnable")
+		purego.RegisterLibFunc(&cgEventCreate, cg, "CGEventCreate")
 		purego.RegisterLibFunc(&cgEventGetIntegerValueField, cg, "CGEventGetIntegerValueField")
 		purego.RegisterLibFunc(&cgEventSetIntegerValueField, cg, "CGEventSetIntegerValueField")
 		purego.RegisterLibFunc(&cgEventGetLocation, cg, "CGEventGetLocation")
@@ -113,7 +119,8 @@ func loadDarwinFrameworks() error {
 		purego.RegisterLibFunc(&cgEventSetFlags, cg, "CGEventSetFlags")
 		purego.RegisterLibFunc(&cgEventCreateMouseEvent, cg, "CGEventCreateMouseEvent")
 		purego.RegisterLibFunc(&cgEventCreateKeyboardEvent, cg, "CGEventCreateKeyboardEvent")
-		purego.RegisterLibFunc(&cgEventCreateScrollWheelEvent, cg, "CGEventCreateScrollWheelEvent")
+		// Use the non-variadic API so both axes use the correct arm64 ABI.
+		purego.RegisterLibFunc(&cgEventCreateScrollWheelEvent, cg, "CGEventCreateScrollWheelEvent2")
 		purego.RegisterLibFunc(&cgEventPost, cg, "CGEventPost")
 		purego.RegisterLibFunc(&cfMachPortCreateRunLoopSource, cf, "CFMachPortCreateRunLoopSource")
 		purego.RegisterLibFunc(&cfRunLoopGetCurrent, cf, "CFRunLoopGetCurrent")
@@ -135,14 +142,15 @@ type darwinDesktop struct {
 	rect      protocol.Rect
 	clipboard bool
 	mu        sync.Mutex
-	lastPos   cgPoint
 
 	handle                          func(protocol.Event) Decision
 	capturePointer, captureKeyboard bool
+	anchor                          cgPoint
+	cursorHidden, cursorDetached    bool
+	observePointer                  bool
 	leaderPending                   bool
 	tap                             uintptr
 	runLoop                         atomic.Uintptr
-	wakeCh                          chan struct{}
 }
 
 var currentDarwin atomic.Pointer[darwinDesktop]
@@ -184,20 +192,25 @@ func Open(clipboard bool) (Desktop, error) {
 	return &darwinDesktop{
 		rect:      rect,
 		clipboard: clipboard,
-		lastPos:   cgPoint{X: float64(rect.Center().X), Y: float64(rect.Center().Y)},
-		wakeCh:    make(chan struct{}, 1),
 	}, nil
 }
 
 func (d *darwinDesktop) Bounds() protocol.Rect { return d.rect }
 func (d *darwinDesktop) Close()                {}
 
-func (d *darwinDesktop) Wake() {
-	select {
-	case d.wakeCh <- struct{}{}:
-	default:
+func (d *darwinDesktop) PointerPosition() (protocol.Point, bool) {
+	ev := cgEventCreate(0)
+	if ev == 0 {
+		return protocol.Point{}, false
 	}
-	// Re-sync capture state safely via a synthetic check event handled on the capture side.
+	defer cfRelease(ev)
+	p := cgEventGetLocation(ev)
+	return protocol.Point{X: int(p.X), Y: int(p.Y)}, true
+}
+
+func (d *darwinDesktop) Wake() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.handle != nil {
 		d.decide(protocol.Event{Kind: protocol.Check})
 	}
@@ -207,7 +220,6 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	d.handle = handle
 	if !currentDarwin.CompareAndSwap(nil, d) {
 		return errors.New("a macOS capture backend is already running in this process")
 	}
@@ -225,14 +237,21 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 		mask |= 1 << t
 	}
 
-	tap := cgEventTapCreate(1, 0, 0, mask, darwinTapCallback, 0)
+	// Intercept trackpad motion before it moves the session cursor when
+	// the system permits a HID tap. Keep the session tap as a fallback.
+	tap := cgEventTapCreate(0, 0, 0, mask, darwinTapCallback, 0)
+	if tap == 0 {
+		tap = cgEventTapCreate(1, 0, 0, mask, darwinTapCallback, 0)
+	}
 	if tap == 0 {
 		return errors.New("无法创建 macOS 事件拦截器（请确认已授予辅助功能与输入监控权限）")
 	}
 	d.tap = tap
 	defer func() {
 		cgEventTapEnable(tap, false)
-		cgAssociateMouseCursor(true)
+		d.mu.Lock()
+		d.setPointerCapture(false)
+		d.mu.Unlock()
 		cfRelease(tap)
 		d.tap = 0
 	}()
@@ -250,13 +269,18 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 	cfRunLoopAddSource(loop, source, cfRunLoopCommonModes)
 	cgEventTapEnable(tap, true)
 
+	d.mu.Lock()
+	d.handle = handle
+	d.decide(protocol.Event{Kind: protocol.Check})
+	d.mu.Unlock()
 	tp := openDarwinTouchpad(func(gesture uint16) {
-		d.decide(protocol.Event{Kind: protocol.Gesture, Key: gesture, Local: true})
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.handle != nil {
+			d.decide(protocol.Event{Kind: protocol.Gesture, Key: gesture, Local: true})
+		}
 	})
 	defer tp.close()
-
-	// Apply initial capture state immediately in case routing is already active.
-	d.decide(protocol.Event{Kind: protocol.Check})
 
 	stop := context.AfterFunc(ctx, func() {
 		if rl := d.runLoop.Load(); rl != 0 {
@@ -266,23 +290,47 @@ func (d *darwinDesktop) Capture(ctx context.Context, handle func(protocol.Event)
 	defer stop()
 
 	cfRunLoopRun()
+	d.mu.Lock()
 	if d.capturePointer || d.captureKeyboard {
 		d.decide(protocol.Event{Kind: protocol.Reset})
 	}
+	d.handle = nil
+	d.mu.Unlock()
 	return nil
+}
+
+// Called with d.mu held. CoreGraphics counts hide/show calls, so transition
+// only once per crossing and release our own hide on disconnect or shutdown.
+func (d *darwinDesktop) setPointerCapture(active bool) {
+	if d.capturePointer == active {
+		return
+	}
+	d.capturePointer = active
+	if active {
+		pos, ok := d.PointerPosition()
+		if !ok {
+			pos = d.rect.Center()
+		}
+		d.anchor = cgPoint{X: float64(pos.X), Y: float64(pos.Y)}
+		d.cursorHidden = cgDisplayHideCursor(0) == 0
+		d.cursorDetached = cgAssociateMouseCursor(0) == 0
+		return
+	}
+	if d.cursorDetached {
+		cgAssociateMouseCursor(1)
+		d.cursorDetached = false
+	}
+	if d.cursorHidden {
+		cgDisplayShowCursor(0)
+		d.cursorHidden = false
+	}
 }
 
 func (d *darwinDesktop) decide(e protocol.Event) Decision {
 	decision := d.handle(e)
-	nextPtr := decision.PointerActive()
-	nextKey := decision.KeyboardActive()
-	if !d.capturePointer && nextPtr {
-		cgAssociateMouseCursor(false)
-	} else if d.capturePointer && !nextPtr {
-		cgAssociateMouseCursor(true)
-	}
-	d.capturePointer = nextPtr
-	d.captureKeyboard = nextKey
+	d.setPointerCapture(decision.PointerActive())
+	d.observePointer = decision.ObservePointer
+	d.captureKeyboard = decision.KeyboardActive()
 	d.leaderPending = decision.LeaderPending
 	if decision.Warp {
 		pt := cgPoint{X: float64(decision.Point.X), Y: float64(decision.Point.Y)}
@@ -292,14 +340,22 @@ func (d *darwinDesktop) decide(e protocol.Event) Decision {
 }
 
 func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if cgEventGetIntegerValueField(event, cgFieldSourceUserData) == darwinInputMark {
-		return false
+		// A posted mouse move can reach the tap after the screen changed.
+		return d.capturePointer && eventType == cgEventMouseMoved
 	}
 	switch eventType {
 	case cgEventMouseMoved, cgEventLeftMouseDragged, cgEventRightMouseDragged, cgEventOtherMouseDragged:
 		if d.capturePointer {
 			dx := int(cgEventGetIntegerValueField(event, cgFieldMouseDeltaX))
 			dy := int(cgEventGetIntegerValueField(event, cgFieldMouseDeltaY))
+			// Background apps cannot rely on disassociation alone. Keep
+			// the local cursor fixed without altering the hardware deltas.
+			if cgEventGetLocation(event) != d.anchor {
+				cgWarpMouseCursorPosition(d.anchor)
+			}
 			if dx != 0 || dy != 0 {
 				d.decide(protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: dx, Y: dy}})
 			}
@@ -307,13 +363,15 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 		}
 		loc := cgEventGetLocation(event)
 		p := protocol.Point{X: int(loc.X), Y: int(loc.Y)}
-		if !d.rect.Contains(p) || p.X <= d.rect.X || p.Y <= d.rect.Y || p.X >= d.rect.X+d.rect.W-1 || p.Y >= d.rect.Y+d.rect.H-1 {
-			d.decide(protocol.Event{Kind: protocol.Move, Point: p})
+		if d.observePointer || p.X <= d.rect.X || p.Y <= d.rect.Y || p.X >= d.rect.X+d.rect.W-1 || p.Y >= d.rect.Y+d.rect.H-1 {
+			res := d.decide(protocol.Event{Kind: protocol.Move, Point: p, Held: eventType != cgEventMouseMoved})
+			return res.Consume || d.capturePointer
 		}
 		return d.capturePointer
 
 	case cgEventLeftMouseDown, cgEventLeftMouseUp, cgEventRightMouseDown, cgEventRightMouseUp, cgEventOtherMouseDown, cgEventOtherMouseUp:
-		if !d.capturePointer {
+		wasActive := d.capturePointer
+		if !wasActive && !d.observePointer {
 			return false
 		}
 		var id uint16
@@ -334,8 +392,8 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 		if down {
 			kind = protocol.ButtonDown
 		}
-		d.decide(protocol.Event{Kind: kind, ID: id})
-		return true
+		res := d.decide(protocol.Event{Kind: kind, ID: id})
+		return wasActive || res.Consume
 
 	case cgEventScrollWheel:
 		if !d.capturePointer {
@@ -375,10 +433,6 @@ func (d *darwinDesktop) handleTap(eventType uint32, event uintptr) bool {
 }
 
 func (d *darwinDesktop) Inject(e protocol.Event) error {
-	d.mu.Lock()
-	pos := d.lastPos
-	d.mu.Unlock()
-
 	post := func(ev uintptr) {
 		if ev == 0 {
 			return
@@ -389,23 +443,30 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 	}
 
 	switch e.Kind {
-	case protocol.Move:
+	case protocol.Move, protocol.Relative:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.capturePointer {
+			return nil
+		}
+		if e.Kind == protocol.Relative {
+			current, ok := d.PointerPosition()
+			if !ok {
+				return errors.New("cannot read macOS cursor position")
+			}
+			e.X += current.X
+			e.Y += current.Y
+		}
 		clamped := d.rect.Clamp(e.Point)
-		pos = cgPoint{X: float64(clamped.X), Y: float64(clamped.Y)}
-		d.mu.Lock()
-		d.lastPos = pos
-		d.mu.Unlock()
-		cgWarpMouseCursorPosition(pos)
-		post(cgEventCreateMouseEvent(0, cgEventMouseMoved, pos, 0))
-	case protocol.Relative:
-		clamped := d.rect.Clamp(protocol.Point{X: int(pos.X) + e.X, Y: int(pos.Y) + e.Y})
-		pos = cgPoint{X: float64(clamped.X), Y: float64(clamped.Y)}
-		d.mu.Lock()
-		d.lastPos = pos
-		d.mu.Unlock()
+		pos := cgPoint{X: float64(clamped.X), Y: float64(clamped.Y)}
 		cgWarpMouseCursorPosition(pos)
 		post(cgEventCreateMouseEvent(0, cgEventMouseMoved, pos, 0))
 	case protocol.ButtonDown, protocol.ButtonUp:
+		current, ok := d.PointerPosition()
+		if !ok {
+			return errors.New("cannot read macOS cursor position")
+		}
+		pos := cgPoint{X: float64(current.X), Y: float64(current.Y)}
 		down := e.Kind == protocol.ButtonDown
 		var etype, btn uint32
 		switch e.ID {
@@ -446,7 +507,7 @@ func (d *darwinDesktop) Inject(e protocol.Event) error {
 				dx = -1
 			}
 		}
-		post(cgEventCreateScrollWheelEvent(0, 1, 2, dy, dx))
+		post(cgEventCreateScrollWheelEvent(0, 1, 2, dy, dx, 0))
 	case protocol.KeyDown, protocol.KeyUp, protocol.KeyRepeat:
 		code, ok := keyToMacCode[e.Key]
 		if !ok {

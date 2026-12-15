@@ -18,6 +18,11 @@ type Decision struct {
 	// CapturePointer and CaptureKeyboard control pointer and keyboard capture independently.
 	CapturePointer  bool
 	CaptureKeyboard bool
+	// CaptureSwipes requests exclusive three- and four-finger swipes
+	// while both mouse and keyboard are being routed off this computer.
+	CaptureSwipes bool
+	// ObservePointer reports local motion and buttons even away from an edge.
+	ObservePointer bool
 	// Consume swallows the triggering event without altering continuous capture state
 	// (used for global routing hotkeys while local).
 	Consume bool
@@ -30,6 +35,11 @@ type Decision struct {
 
 func (d Decision) PointerActive() bool  { return d.Capture || d.CapturePointer }
 func (d Decision) KeyboardActive() bool { return d.Capture || d.CaptureKeyboard }
+
+// PointerLocator can seed shared motion when a route changed without an edge crossing.
+type PointerLocator interface {
+	PointerPosition() (protocol.Point, bool)
+}
 
 type Desktop interface {
 	Bounds() protocol.Rect

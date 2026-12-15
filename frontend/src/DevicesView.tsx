@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import type { Config, DiscoveredDevice, Status } from "./generated";
 import { useI18n } from "./i18n";
+import { Latency, PointerActive } from "./PointerStatus";
 
 type Props = {
   status: Status;
@@ -64,6 +65,8 @@ export function DevicesView({
             <strong>{dev.name}</strong>
             <span className="os-tag">{osBadge(dev.os)}</span>
             {dev.connected && <span className="mini-badge green">{t("common.linked")}</span>}
+            {dev.connected && status.peers?.[dev.name] && <Latency ms={status.peers[dev.name].rttMs} />}
+            {dev.connected && status.activePointer === dev.name && <PointerActive />}
             {!dev.connected && dev.trusted && <span className="mini-badge">{t("common.paired")}</span>}
           </div>
           <span className="device-row-sub">
@@ -123,6 +126,8 @@ export function DevicesView({
                   <strong>{name}</strong>
                   <span className="os-tag">{osBadge(dev.os)}</span>
                   <span className="mini-badge green">{t("common.linked")}</span>
+                  <Latency ms={dev.rttMs} />
+                  {status.activePointer === name && <PointerActive />}
                 </div>
                 <span className="device-row-sub">
                   {dev.width > 0 ? `${dev.width} × ${dev.height}` : t("devices.manualConnected")}

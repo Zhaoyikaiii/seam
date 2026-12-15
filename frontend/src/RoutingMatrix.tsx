@@ -4,6 +4,7 @@ import {
 } from "lucide-react";
 import type { GestureConfig, Keymap, Preset, RoutingState, Status } from "./generated";
 import { Keys } from "./CommandPalette";
+import { Latency, PointerActive } from "./PointerStatus";
 import { useI18n, type TranslationKey } from "./i18n";
 import { formatBindingKeys } from "./KeymapEditor";
 
@@ -201,7 +202,8 @@ export function RoutingMatrix({
               <button
                 key={dev.name}
                 type="button"
-                className={`route-chip ${routing.pointer.source === dev.name ? "selected" : ""}`}
+                className={`route-chip ${routing.pointer.source === dev.name ? "selected" : ""} ${status.activePointer === dev.name ? "controlling" : ""}`}
+                aria-pressed={routing.pointer.source === dev.name}
                 onClick={() => update({ pointer: { ...routing.pointer, source: dev.name } })}
               >
                 <i className={`dev-dot ${dev.local ? "local" : dev.online ? "online" : ""}`} />
@@ -209,6 +211,8 @@ export function RoutingMatrix({
                 <span>{dev.name}</span>
                 {dev.local && <em className="chip-tag">{t("common.local")}</em>}
                 {!dev.local && osLabel(dev.os) && <em className="chip-tag">{osLabel(dev.os)}</em>}
+                {status.peers?.[dev.name] && <Latency ms={status.peers[dev.name].rttMs} />}
+                {status.activePointer === dev.name && <PointerActive />}
               </button>
             ))}
           </div>
@@ -338,8 +342,10 @@ export function RoutingMatrix({
               <div>
                 <div className="channel-title-line">
                   <h3>{t("matrix.gestureTitle")}</h3>
-                  <span className={`live-focus-pill ${gestures.enabled ? "green" : ""}`}>
-                    {gestures.enabled ? t("matrix.gestureOn") : t("matrix.gestureOff")}
+                  <span className={`live-focus-pill ${gestures.enabled ? "streaming" : ""}`}>
+                    {gestures.enabled
+                      ? t("matrix.gestureTarget", { name: status.focus || localName })
+                      : t("matrix.gestureOff")}
                   </span>
                 </div>
                 <p>{t("matrix.gestureDesc")}</p>
@@ -409,7 +415,7 @@ export function RoutingMatrix({
           <strong>{t("matrix.activeSummary")}</strong>
           {" · "}
           {t("matrix.summaryPtr", {
-            src: formatRouteTarget(routing.pointer.source, localName, t),
+            src: formatRouteTarget(status.activePointer || routing.pointer.source, localName, t),
             mode: formatRouteTarget(pointerTarget, localName, t),
           })}
           {" · "}

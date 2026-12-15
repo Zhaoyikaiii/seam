@@ -14,6 +14,7 @@ import {
 import { Board } from "./Board";
 import { Brand, CommandPalette, Keys, type Command } from "./CommandPalette";
 import { DevicesView } from "./DevicesView";
+import { Latency } from "./PointerStatus";
 import { I18nProvider, useI18n } from "./i18n";
 import { KeymapEditor, describeBindingAction, formatBindingKeys } from "./KeymapEditor";
 import { formatChordText, isMacOS, primaryModKey } from "./keys";
@@ -108,7 +109,7 @@ function App() {
       } catch (error) {
         if (open) setMessage({ text: errorText(error), error: true });
       } finally {
-        if (open) timer = window.setTimeout(poll, 450);
+        if (open) timer = window.setTimeout(poll, 250);
       }
     }
     void poll();
@@ -622,6 +623,7 @@ function App() {
     }
   }
 
+  const activeName = status.activePointer === localName ? t("common.local") : status.activePointer;
   const summary = (
     <span className={`status-pill ${connections > 0 ? "success" : outgoing ? "pending" : ""}`}>
       <i />
@@ -632,6 +634,12 @@ function App() {
           : discovered.length > 0
             ? t("status.foundCount", { n: discovered.length })
             : t("status.lanReady")}
+      {connections === 1 && <Latency ms={Object.values(status.peers)[0].rttMs} />}
+      {connections > 0 && activeName && (
+        <span className="pointer-now" title={t("matrix.ptrSourceNow", { name: status.activePointer })}>
+          <MousePointer2 size={12} /> <span>{t("matrix.ptrSourceNow", { name: activeName })}</span>
+        </span>
+      )}
     </span>
   );
 
@@ -904,7 +912,7 @@ function App() {
     ...workspaceCommands,
   ];
 
-  const shortPtr = routing.pointer.source === "any" ? t("footer.any") : routing.pointer.source === localName ? t("common.local") : routing.pointer.source;
+  const shortPtr = activeName || (routing.pointer.source === "any" ? t("footer.any") : routing.pointer.source === localName ? t("common.local") : routing.pointer.source);
   const shortAudio = routing.audio.enabled
     ? t("footer.audioTo", { target: routing.audio.target === localName ? t("common.local") : routing.audio.target })
     : t("footer.audioOff");

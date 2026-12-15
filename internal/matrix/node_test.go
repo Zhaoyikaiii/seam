@@ -39,6 +39,9 @@ func newFakeDesktop() *fakeDesktop {
 }
 
 func (d *fakeDesktop) Bounds() protocol.Rect { return d.bounds }
+func (d *fakeDesktop) PointerPosition() (protocol.Point, bool) {
+	return protocol.Point{X: 326, Y: 245}, true
+}
 func (d *fakeDesktop) Close()                {}
 func (d *fakeDesktop) Wake() {
 	select {
@@ -856,32 +859,54 @@ func TestCrossDeviceTouchpadGestureRouting(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// 1. Move pointer onto Mac (cross right edge of Windows), then 3-finger swipe UP on Windows touchpad -> Mac receives Mission Control!
+	// Windows still controls the pointer after crossing onto the Mac.
 	winDev.events <- protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 1919, Y: 540}}
 	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool { return e.Kind == protocol.Move })
+	if s := macNode.Snapshot(); s.ActivePointer != "windows" || s.PointerFocus != "macbook" {
+		t.Fatalf("wrong gesture destination after crossing: %+v", s)
+	}
+	// Two-finger scrolling and both swipe sizes go to the same screen.
+	for _, step := range []struct{ input, want protocol.Event }{
+		{protocol.Event{Kind: protocol.Wheel, Point: protocol.Point{Y: -120}}, protocol.Event{Kind: protocol.Wheel, Point: protocol.Point{Y: -120}}},
+		{protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureSwipeUp3, Local: true}, protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureActionMissionControl}},
+		{protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureSwipeLeft4, Local: true}, protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureActionSpaceNext}},
+	} {
+		winDev.events <- step.input
+		got := waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
+			return e.Kind == protocol.Gesture || e.Kind == protocol.Wheel
+		})
+		if got != step.want {
+			t.Fatalf("Mac received %+v after %+v, want %+v", got, step.input, step.want)
+		}
+	}
+	if winNode.Snapshot().ActivePointer != "windows" || macNode.Snapshot().ActivePointer != "windows" {
+		t.Fatal("scrolling or swiping changed the active pointer")
+	}
 
-	winDev.events <- protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureSwipeUp3, Local: true}
-	waitEvent(t, ctx, macDev.injected, func(e protocol.Event) bool {
-		return e.Kind == protocol.Gesture && e.Key == protocol.GestureActionMissionControl
-	})
-
-	// 2. Customize SwipeUp3 -> switch_app, move pointer back to Windows, then 3-finger swipe UP on Mac touchpad -> Windows receives SwitchApp!
+	// Change the mapping, take over on Mac and cross back to Windows.
 	r := winNode.Snapshot().Routing
 	r.Gestures.SwipeUp3 = "switch_app"
-	r.Pointer.Target = "windows"
 	winNode.SetRouting(r)
+	macDev.events <- protocol.Event{Kind: protocol.Move, Point: protocol.Point{X: 0, Y: 540}}
+	waitEvent(t, ctx, winDev.injected, func(e protocol.Event) bool { return e.Kind == protocol.Move })
 	syncDeadline := time.Now().Add(2 * time.Second)
-	for macNode.Snapshot().Routing.Gestures.SwipeUp3 != "switch_app" || macNode.Snapshot().PointerFocus != "windows" {
+	for macNode.Snapshot().Routing.Gestures.SwipeUp3 != "switch_app" {
 		if time.Now().After(syncDeadline) {
 			t.Fatalf("gesture config / focus never synced to mac: %+v", macNode.Snapshot())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	macDev.events <- protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureSwipeUp3, Local: true}
+	if s := winNode.Snapshot(); s.ActivePointer != "macbook" || s.PointerFocus != "windows" {
+		t.Fatalf("wrong gesture destination on return: %+v", s)
+	}
+	macDev.events <- protocol.Event{Kind: protocol.Gesture, Key: protocol.GestureSwipeUp4, Local: true}
 	waitEvent(t, ctx, winDev.injected, func(e protocol.Event) bool {
 		return e.Kind == protocol.Gesture && e.Key == protocol.GestureActionSwitchApp
 	})
+	if winNode.Snapshot().ActivePointer != "macbook" || macNode.Snapshot().ActivePointer != "macbook" {
+		t.Fatal("swiping changed the active pointer")
+	}
 
 	cliCancel()
 	<-cliDone

@@ -82,13 +82,14 @@ type LayoutPreset struct {
 }
 
 type PeerInfo struct {
-	Name         string `json:"name"`
-	OS           string `json:"os"`
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	AudioCapture bool   `json:"audioCapture"`
-	AudioRender  bool   `json:"audioRender"`
-	Connected    bool   `json:"connected"`
+	Name         string  `json:"name"`
+	RTTMillis    float64 `json:"rttMs"`
+	OS           string  `json:"os"`
+	Width        int     `json:"width"`
+	Height       int     `json:"height"`
+	AudioCapture bool    `json:"audioCapture"`
+	AudioRender  bool    `json:"audioRender"`
+	Connected    bool    `json:"connected"`
 }
 
 type AudioMetrics struct {
@@ -105,6 +106,7 @@ type Snapshot struct {
 	Layout         share.Layout        `json:"layout"`
 	ActiveLayoutID string              `json:"activeLayoutId"`
 	PointerFocus   string              `json:"pointerFocus"`
+	ActivePointer  string              `json:"activePointer"`
 	KeyboardFocus  string              `json:"keyboardFocus"`
 	Peers          map[string]PeerInfo `json:"peers"`
 	Audio          AudioMetrics        `json:"audio"`

@@ -16,29 +16,33 @@ import (
 const (
 	ProtocolVersion = 1
 
-	codeHello      = "MHEL"
-	codePairWait   = "MREQ"
-	codePairAccept = "MACC"
-	codePairReject = "MREJ"
-	codeRoute      = "MRTE"
-	codeFocus      = "MFOC"
-	codeLayout     = "MLAY"
-	codePointer   = "MPTR"
-	codeKeyboard  = "MKEY"
-	codeAudio     = "MAUD"
-	codeClipboard = "MCLP"
-	codePing      = "MPNG"
+	codeHello        = "MHEL"
+	codePairWait     = "MREQ"
+	codePairAccept   = "MACC"
+	codePairReject   = "MREJ"
+	codeRoute        = "MRTE"
+	codeFocus        = "MFOC"
+	codePointerStart = "MPST"
+	codePointerOwner = "MOWN"
+	codeLayout       = "MLAY"
+	codePointer      = "MPTR"
+	codeKeyboard     = "MKEY"
+	codeAudio        = "MAUD"
+	codeClipboard    = "MCLP"
+	codePing         = "MPNG"
+	codePong         = "MPON"
 )
 
 var errBadFrame = errors.New("invalid matrix frame")
 
 type helloPayload struct {
-	Version      int           `json:"version"`
-	Name         string        `json:"name"`
-	OS           string        `json:"os"`
-	Bounds       protocol.Rect `json:"bounds"`
-	AudioCapture bool          `json:"audioCapture"`
-	AudioRender  bool          `json:"audioRender"`
+	Version       int           `json:"version"`
+	Name          string        `json:"name"`
+	OS            string        `json:"os"`
+	Bounds        protocol.Rect `json:"bounds"`
+	PointerDeltas bool          `json:"pointerDeltas,omitempty"`
+	AudioCapture  bool          `json:"audioCapture"`
+	AudioRender   bool          `json:"audioRender"`
 }
 
 func encodeHello(h helloPayload) ([]byte, error) {

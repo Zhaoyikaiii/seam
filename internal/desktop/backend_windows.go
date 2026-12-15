@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"seam/internal/protocol"
@@ -26,6 +27,7 @@ var (
 	peekMessage         = user32.NewProc("PeekMessageW")
 	postThreadMessage   = user32.NewProc("PostThreadMessageW")
 	getAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	getCursorPos        = user32.NewProc("GetCursorPos")
 	getCurrentThreadID  = kernel32.NewProc("GetCurrentThreadId")
 	getModuleHandle     = kernel32.NewProc("GetModuleHandleW")
 	sendInput           = user32.NewProc("SendInput")
@@ -41,6 +43,7 @@ const (
 	wmQuit    = 0x12
 	wmWake    = 0x8001
 	wmWarp    = 0x8002
+	wmSwipes  = 0x8003
 	inputMark = 0x4466476f
 )
 
@@ -51,17 +54,21 @@ type winDesktop struct {
 	// Everything below is accessed only on the hook's message thread.
 	handle                          func(protocol.Event) Decision
 	capturePointer, captureKeyboard bool
+	observePointer                  bool
 	leaderPending                   bool
 	warpPending                     bool
 	warp                            protocol.Point
-	anchor                protocol.Point
-	keys                  [256]bool
-	forwarded             [256]uint16
-	blockedKey            [256]bool
-	buttons               [6]bool
-	blockedButton         [6]bool
-	keyCount, buttonCount int
-	touchpad              *winTouchpad
+	anchor                          protocol.Point
+	keys                            [256]bool
+	forwarded                       [256]uint16
+	blockedKey                      [256]bool
+	buttons                         [6]bool
+	blockedButton                   [6]bool
+	keyCount, buttonCount           int
+	touchpad                        *winTouchpad
+	scroll                          twoFingerScroll
+	swipes                          *winSwipeCapture
+	captureSwipes                   bool
 }
 
 type winPoint struct{ x, y int32 }
@@ -115,6 +122,12 @@ func Open(_ bool) (Desktop, error) {
 func (d *winDesktop) Bounds() protocol.Rect { return d.rect }
 func (d *winDesktop) Close()                {}
 
+func (d *winDesktop) PointerPosition() (protocol.Point, bool) {
+	var p winPoint
+	ok, _, _ := getCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	return protocol.Point{X: int(p.x), Y: int(p.y)}, ok != 0
+}
+
 func (d *winDesktop) Wake() {
 	if id := d.thread.Load(); id != 0 {
 		postThreadMessage.Call(uintptr(id), wmWake, 0, 0)
@@ -166,10 +179,13 @@ func (d *winDesktop) Capture(ctx context.Context, handle func(protocol.Event) De
 		return winError("install mouse hook", err)
 	}
 	defer unhook.Call(mouseHook)
-	d.touchpad = openWinTouchpad(module, func(gesture uint16) {
-		d.decide(protocol.Event{Kind: protocol.Gesture, Key: gesture, Local: true})
-	})
+	d.touchpad = openWinTouchpad(module, d.touchpadFrame)
+	if d.touchpad != nil {
+		d.swipes = openWinSwipeCapture(module)
+	}
 	defer func() {
+		d.swipes.close()
+		d.swipes = nil
 		d.touchpad.close()
 		d.touchpad = nil
 	}()
@@ -194,6 +210,8 @@ func (d *winDesktop) Capture(ctx context.Context, handle func(protocol.Event) De
 			d.decide(protocol.Event{Kind: protocol.Check})
 		case wmWarp:
 			d.applyWarp()
+		case wmSwipes:
+			d.swipes.setActive(d.captureSwipes)
 		default:
 			dispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 		}
@@ -204,7 +222,14 @@ func (d *winDesktop) decide(e protocol.Event) Decision {
 	decision := d.handle(e)
 	nextPtr := decision.PointerActive()
 	nextKey := decision.KeyboardActive()
+	if d.swipes != nil && d.captureSwipes != decision.CaptureSwipes {
+		d.captureSwipes = decision.CaptureSwipes
+		// Window activation and WinRT calls must stay out of the hook.
+		postThreadMessage.Call(uintptr(d.thread.Load()), wmSwipes, 0, 0)
+	}
 	if d.capturePointer && !nextPtr {
+		d.scroll = twoFingerScroll{}
+		d.warpPending = false
 		d.blockedButton = d.buttons
 		clear(d.buttons[:])
 		d.buttonCount = 0
@@ -220,6 +245,7 @@ func (d *winDesktop) decide(e protocol.Event) Decision {
 		d.warp, d.warpPending = d.anchor, true
 	}
 	d.capturePointer = nextPtr
+	d.observePointer = decision.ObservePointer
 	d.captureKeyboard = nextKey
 	d.leaderPending = decision.LeaderPending
 	if decision.Warp {
@@ -266,12 +292,19 @@ func (d *winDesktop) mouseEvent(message uintptr, mouse *hookMouse) bool {
 			if !d.warpPending && p != d.anchor {
 				d.decide(protocol.Event{Kind: protocol.Relative, Point: protocol.Point{X: p.X - d.anchor.X, Y: p.Y - d.anchor.Y}})
 			}
-		} else if !d.rect.Contains(p) || p.X <= d.rect.X || p.Y <= d.rect.Y || p.X >= d.rect.X+d.rect.W-1 || p.Y >= d.rect.Y+d.rect.H-1 {
-			d.decide(protocol.Event{Kind: protocol.Move, Point: p, Held: d.initiallyHeld()})
+		} else {
+			edge := p.X <= d.rect.X || p.Y <= d.rect.Y || p.X >= d.rect.X+d.rect.W-1 || p.Y >= d.rect.Y+d.rect.H-1
+			if edge || d.observePointer {
+				res := d.decide(protocol.Event{Kind: protocol.Move, Point: p, Held: edge && d.initiallyHeld()})
+				return res.Consume || d.capturePointer
+			}
 		}
 		return wasActive || d.capturePointer
 	case 0x20a, 0x20e:
 		if d.capturePointer {
+			if d.scroll.duplicateWheel(time.Now()) {
+				return true
+			}
 			wheel := protocol.Point{Y: int(int16(mouse.data >> 16))}
 			if message == 0x20e {
 				wheel.X, wheel.Y = wheel.Y, 0
@@ -307,12 +340,13 @@ func (d *winDesktop) mouseEvent(message uintptr, mouse *hookMouse) bool {
 			d.buttonCount--
 		}
 	}
-	if wasActive {
+	if wasActive || d.observePointer {
 		kind := protocol.ButtonUp
 		if down {
 			kind = protocol.ButtonDown
 		}
-		d.decide(protocol.Event{Kind: kind, ID: id})
+		res := d.decide(protocol.Event{Kind: kind, ID: id})
+		return wasActive || res.Consume
 	}
 	return wasActive
 }

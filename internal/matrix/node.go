@@ -28,7 +28,7 @@ import (
 const (
 	handshakeTimeout  = 8 * time.Second
 	approvalTimeout   = 45 * time.Second
-	heartbeatInterval = 3 * time.Second
+	heartbeatInterval = time.Second
 	heartbeatTimeout  = 15 * time.Second
 	writeTimeout      = 3 * time.Second
 )
@@ -68,11 +68,15 @@ type Observer struct {
 }
 
 type remotePeer struct {
-	info        PeerInfo
-	fingerprint string
-	rect        protocol.Rect
-	queue       *peerQueue
-	cancel      context.CancelFunc
+	info          PeerInfo
+	fingerprint   string
+	rect          protocol.Rect
+	pointerDeltas bool
+	pingSent      time.Duration
+	lastReply     time.Time
+	rtt           time.Duration
+	queue         *peerQueue
+	cancel        context.CancelFunc
 }
 
 type Node struct {
@@ -94,27 +98,28 @@ type Node struct {
 	activeLayoutID string
 	keymap         Keymap
 	panelShortcut  string
-	leaderActive  bool
-	leaderTokens  []string
-	leaderUntil   time.Time
-	peers         map[string]*remotePeer
-	pointerFocus  string
-	pointerPos    protocol.Point
-	restorePos    protocol.Point
-	pressedKeys   map[uint16]struct{}
-	pressedBtns   [256]bool
-	buttonCount   int
+	leaderActive   bool
+	leaderTokens   []string
+	leaderUntil    time.Time
+	peers          map[string]*remotePeer
+	pointerFocus   string
+	activePointer  string
+	cursor         sharedCursor
+	pointerPos     protocol.Point // sender-side position for peers without pointerDeltas
+	restorePos     protocol.Point
+	pressedKeys    map[uint16]struct{}
+	legacyButtons  map[uint16]struct{}
 
-	mixer         *audio.Mixer
-	audioSeq      atomic.Uint32
-	audioCtx      context.Context
-	captureCancel context.CancelFunc
-	captureActive bool
-	captureMuted  bool
+	mixer           *audio.Mixer
+	audioSeq        atomic.Uint32
+	audioCtx        context.Context
+	captureCancel   context.CancelFunc
+	captureActive   bool
+	captureMuted    bool
 	macStreamCancel context.CancelFunc
-	macMuted      bool
-	renderCancel  context.CancelFunc
-	renderActive  bool
+	macMuted        bool
+	renderCancel    context.CancelFunc
+	renderActive    bool
 }
 
 type Options struct {
@@ -126,12 +131,12 @@ type Options struct {
 	Presets        []Preset
 	Keymap         Keymap
 	PanelShortcut  string
-	Device      desktop.Desktop
-	AudioEngine audio.Engine
-	Clipboard   bool
-	Logger      *log.Logger
-	Observer    Observer
-	Authorizer  Authorizer
+	Device         desktop.Desktop
+	AudioEngine    audio.Engine
+	Clipboard      bool
+	Logger         *log.Logger
+	Observer       Observer
+	Authorizer     Authorizer
 }
 
 func NewNode(opts Options) *Node {
@@ -196,11 +201,12 @@ func NewNode(opts Options) *Node {
 		activeLayoutID: opts.ActiveLayoutID,
 		keymap:         km,
 		panelShortcut:  panelSC,
-		peers:        make(map[string]*remotePeer),
-		pointerFocus: opts.LocalName,
-		restorePos:   opts.Device.Bounds().Center(),
-		pressedKeys:  make(map[uint16]struct{}),
-		mixer:        audio.NewMixer(),
+		peers:          make(map[string]*remotePeer),
+		pointerFocus:   opts.LocalName,
+		restorePos:     opts.Device.Bounds().Center(),
+		pressedKeys:    make(map[uint16]struct{}),
+		legacyButtons:  make(map[uint16]struct{}),
+		mixer:          audio.NewMixer(),
 	}
 }
 
@@ -209,7 +215,12 @@ func (n *Node) Snapshot() Snapshot {
 	defer n.mu.Unlock()
 	peers := make(map[string]PeerInfo, len(n.peers))
 	for name, p := range n.peers {
-		peers[name] = p.info
+		info := p.info
+		info.RTTMillis = -1
+		if time.Since(p.lastReply) < 4*heartbeatInterval {
+			info.RTTMillis = float64(p.rtt) / float64(time.Millisecond)
+		}
+		peers[name] = info
 	}
 	leader := LeaderState{}
 	if n.leaderActive && time.Now().Before(n.leaderUntil) {
@@ -225,8 +236,9 @@ func (n *Node) Snapshot() Snapshot {
 		Layout:         CloneLayout(n.layout),
 		ActiveLayoutID: n.activeLayoutID,
 		PointerFocus:   n.effectivePointerTargetLocked(),
+		ActivePointer:  n.activePointerLocked(),
 		KeyboardFocus:  n.effectiveKeyboardTargetLocked(),
-		Peers:         peers,
+		Peers:          peers,
 		Audio: AudioMetrics{
 			Active:    n.captureActive || n.renderActive,
 			Capturing: n.captureActive,
@@ -506,6 +518,8 @@ func (n *Node) applyRoutingLocked(next RoutingState, broadcast bool) RoutingStat
 	}
 	prevPtrTarget := n.effectivePointerTargetLocked()
 	prevKeyTarget := n.effectiveKeyboardTargetLocked()
+	pointerRouteChanged := next.Pointer != n.routing.Pointer
+	sourceChanged := next.Pointer.Source != n.routing.Pointer.Source
 
 	n.routing = next.Clone()
 	if n.routing.Pointer.Target != RouteEdge {
@@ -515,26 +529,30 @@ func (n *Node) applyRoutingLocked(next RoutingState, broadcast bool) RoutingStat
 			n.pointerFocus = n.localName
 		}
 	} else {
-		// In edge mode, initial focus defaults to the active pointer source device if online.
+		// Keep an unclaimed shared cursor local until the first physical movement.
 		if n.routing.Pointer.Source != "" && n.routing.Pointer.Source != RouteAny &&
 			(n.routing.Pointer.Source == n.localName || n.peers[n.routing.Pointer.Source] != nil) &&
 			(n.pointerFocus == "" || (n.pointerFocus != n.localName && n.peers[n.pointerFocus] == nil)) {
 			n.pointerFocus = n.routing.Pointer.Source
-		} else if n.pointerFocus != n.localName && n.peers[n.pointerFocus] == nil {
+		} else if n.pointerFocus != "" && n.pointerFocus != n.localName && n.peers[n.pointerFocus] == nil {
 			n.pointerFocus = n.localName
 		}
 	}
 
 	nextPtrTarget := n.effectivePointerTargetLocked()
 	nextKeyTarget := n.effectiveKeyboardTargetLocked()
+	pointerChanged := prevPtrTarget != nextPtrTarget || sourceChanged
+	if pointerChanged {
+		n.cursor = sharedCursor{}
+		n.activePointer = ""
+	}
 
 	// Release held inputs cleanly when switching targets away from a peer.
-	if prevPtrTarget != nextPtrTarget && prevPtrTarget != n.localName {
+	if pointerChanged && prevPtrTarget != n.localName {
 		if p := n.peers[prevPtrTarget]; p != nil {
 			p.queue.pushInput(codePointer, encodeEventBody(protocol.Event{Kind: protocol.Leave}))
 		}
-		clear(n.pressedBtns[:])
-		n.buttonCount = 0
+		clear(n.legacyButtons)
 	}
 	if prevKeyTarget != nextKeyTarget && prevKeyTarget != n.localName {
 		if p := n.peers[prevKeyTarget]; p != nil {
@@ -542,8 +560,8 @@ func (n *Node) applyRoutingLocked(next RoutingState, broadcast bool) RoutingStat
 		}
 		clear(n.pressedKeys)
 	}
-	if nextPtrTarget != n.localName && prevPtrTarget != nextPtrTarget {
-		if p := n.peers[nextPtrTarget]; p != nil {
+	if nextPtrTarget != n.localName && pointerChanged {
+		if p := n.peers[nextPtrTarget]; p != nil && !p.pointerDeltas {
 			n.pointerPos = p.rect.Center()
 			p.queue.pushInput(codePointer, encodeEventBody(protocol.Event{Kind: protocol.Enter, Point: n.pointerPos}))
 		}
@@ -555,8 +573,9 @@ func (n *Node) applyRoutingLocked(next RoutingState, broadcast bool) RoutingStat
 				p.queue.pushCtrl(codeRoute, body)
 			}
 		}
-		// If this node owns the pointer source in edge mode, announce its current focus.
-		if n.routing.Pointer.Target == RouteEdge && (n.routing.Pointer.Source == n.localName || n.routing.Pointer.Source == RouteAny) {
+		// An unrelated settings update must not overwrite an in-flight
+		// crossing with this node's previous view of the focused screen.
+		if pointerRouteChanged && n.routing.Pointer.Target == RouteEdge && (n.routing.Pointer.Source == n.localName || n.routing.Pointer.Source == RouteAny) {
 			n.broadcastFocusLocked()
 		}
 	}
@@ -627,7 +646,12 @@ func (n *Node) decisionLocked() desktop.Decision {
 	_, ptr := n.shouldCapturePointerLocked()
 	_, key := n.shouldCaptureKeyboardLocked()
 	pending := n.leaderActive && time.Now().Before(n.leaderUntil)
-	return desktop.Decision{CapturePointer: ptr, CaptureKeyboard: key, LeaderPending: pending}
+	observe := !ptr && n.routing.Pointer.Source == RouteAny && len(n.peers) > 0
+	return desktop.Decision{
+		CapturePointer: ptr, CaptureKeyboard: key,
+		CaptureSwipes: ptr && key && n.routing.Gestures.Enabled,
+		ObservePointer: observe, LeaderPending: pending,
+	}
 }
 
 // Serve runs the node as a TLS listener accepting bidirectional peers.
@@ -757,13 +781,15 @@ func (n *Node) runPeerSession(parent context.Context, conn net.Conn, isServer bo
 	}
 	reader, writer := protocol.NewReader(conn), protocol.NewWriter(conn)
 
+	_, tracksCursor := n.device.(desktop.PointerLocator)
 	localHello := helloPayload{
-		Version:      ProtocolVersion,
-		Name:         n.localName,
-		OS:           runtime.GOOS,
-		Bounds:       n.device.Bounds(),
-		AudioCapture: n.audioCaps.Capture,
-		AudioRender:  n.audioCaps.Render,
+		Version:       ProtocolVersion,
+		Name:          n.localName,
+		OS:            runtime.GOOS,
+		Bounds:        n.device.Bounds(),
+		PointerDeltas: tracksCursor,
+		AudioCapture:  n.audioCaps.Capture,
+		AudioRender:   n.audioCaps.Render,
 	}
 	helloBytes, err := encodeHello(localHello)
 	if err != nil {
@@ -858,10 +884,11 @@ approved:
 			AudioRender:  remoteHello.AudioRender,
 			Connected:    true,
 		},
-		fingerprint: remoteFP,
-		rect:        remoteHello.Bounds,
-		queue:       newPeerQueue(),
-		cancel:      cancel,
+		fingerprint:   remoteFP,
+		rect:          remoteHello.Bounds,
+		pointerDeltas: localHello.PointerDeltas && remoteHello.PointerDeltas,
+		queue:         newPeerQueue(),
+		cancel:        cancel,
 	}
 
 	n.mu.Lock()
@@ -877,8 +904,17 @@ approved:
 			p.queue.pushCtrl(codeLayout, layoutBytes)
 		}
 	}
-	if n.routing.Pointer.Target == RouteEdge && (n.routing.Pointer.Source == n.localName) {
-		p.queue.pushCtrl(codeFocus, []byte(n.pointerFocus))
+	if n.routing.Pointer.Target == RouteEdge {
+		if n.sharedPointerLocked(p) && len(n.peers) == 1 {
+			n.pointerFocus = ""
+			n.activePointer = ""
+			n.cursor = sharedCursor{}
+		} else if n.routing.Pointer.Source == n.localName || (n.sharedPointerLocked(p) && n.pointerFocus != "") {
+			p.queue.pushCtrl(codeFocus, []byte(n.pointerFocus))
+			if n.sharedPointerLocked(p) && n.activePointer != "" {
+				p.queue.pushCtrl(codePointerOwner, []byte(n.activePointer))
+			}
+		}
 	}
 	n.reconcileAudioLocked()
 	ptrTarget := n.effectivePointerTargetLocked()
@@ -903,8 +939,15 @@ approved:
 		n.mixer.Remove(p.info.Name)
 		n.mu.Lock()
 		delete(n.peers, p.info.Name)
-		if n.pointerFocus == p.info.Name {
+		if n.activePointer == p.info.Name || n.pointerFocus == p.info.Name || len(n.peers) == 0 {
+			n.activePointer = ""
+		}
+		if n.pointerFocus == p.info.Name || len(n.peers) == 0 {
 			n.pointerFocus = n.localName
+			clear(n.legacyButtons)
+		}
+		if n.cursor.owner == p.info.Name || len(n.peers) == 0 {
+			n.cursor = sharedCursor{}
 		}
 		n.reconcileAudioLocked()
 		ptrT := n.effectivePointerTargetLocked()
@@ -961,12 +1004,26 @@ func (n *Node) writeLoop(ctx context.Context, conn net.Conn, writer *protocol.Wr
 		}
 		return writer.Batch(data)
 	}
+	// Echo a token, measuring the round trip with this process's monotonic
+	// clock. Older peers ignore the request and have no latency reading.
+	ping := func() error {
+		n.mu.Lock()
+		sent := probeTime()
+		p.pingSent = sent
+		n.mu.Unlock()
+		var token [8]byte
+		protocol.BE.PutUint64(token[:], uint64(sent))
+		return send(protocol.Frame(buf[:0], codePing, token[:]))
+	}
+	if err := ping(); err != nil {
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := send(protocol.Frame(buf[:0], codePing, nil)); err != nil {
+			if err := ping(); err != nil {
 				return err
 			}
 		case <-p.queue.ready:
@@ -1018,7 +1075,6 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 		releaseBtns()
 	}()
 
-	bounds := n.device.Bounds()
 	for {
 		raw, err := reader.Next(protocol.MaxFrame)
 		if err != nil {
@@ -1030,6 +1086,18 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 		code, body := protocol.Parts(raw)
 		switch code {
 		case codePing:
+			if len(body) == 8 {
+				p.queue.pushCtrl(codePong, slices.Clone(body))
+			}
+			continue
+		case codePong:
+			n.mu.Lock()
+			if len(body) == 8 && p.pingSent != 0 && protocol.BE.Uint64(body) == uint64(p.pingSent) {
+				p.lastReply = time.Now()
+				p.rtt = probeTime() - p.pingSent
+				p.pingSent = 0
+			}
+			n.mu.Unlock()
 			continue
 		case codeRoute:
 			next, err := decodeRoute(body)
@@ -1038,8 +1106,9 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 			}
 			n.mu.Lock()
 			if next.Revision > n.routing.Revision {
+				pointerRouteChanged := next.Pointer != n.routing.Pointer
 				n.applyRoutingLocked(next, false)
-				if n.routing.Pointer.Target == RouteEdge && n.routing.Pointer.Source == n.localName {
+				if pointerRouteChanged && n.routing.Pointer.Target == RouteEdge && n.routing.Pointer.Source == n.localName {
 					n.broadcastFocusLocked()
 				}
 				// Forward route update to any other peers (hub relay).
@@ -1070,17 +1139,40 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 				cb(snap, lp.ActiveID)
 			}
 
-		case codeFocus:
+		case codePointerOwner:
+			owner := string(body)
+			n.mu.Lock()
+			if n.sharedPointerLocked(p) && n.effectivePointerTargetLocked() == p.info.Name &&
+				(owner == n.localName || n.peers[owner] != nil) {
+				n.activePointer = owner
+			}
+			n.mu.Unlock()
+		case codeFocus, codePointerStart:
 			focus := string(body)
 			if focus == "" {
 				continue
 			}
 			n.mu.Lock()
+			if code == codePointerStart {
+				// Two first movements can pass each other on the wire. Both
+				// ends break that one tie by name, never by connection role.
+				if !n.sharedPointerLocked(p) || n.routing.Pointer.Target != RouteEdge ||
+					focus != p.info.Name || (n.pointerFocus != "" && (n.pointerFocus != n.localName || n.localName < focus)) {
+					n.mu.Unlock()
+					continue
+				}
+			}
 			if focus == n.localName || n.peers[focus] != nil {
 				prevKey := n.effectiveKeyboardTargetLocked()
+				if focus != n.pointerFocus {
+					n.cursor = sharedCursor{}
+				}
 				n.pointerFocus = focus
+				if code == codePointerStart {
+					n.activePointer = focus
+				}
 				if focus != n.localName {
-					if fp := n.peers[focus]; fp != nil {
+					if fp := n.peers[focus]; fp != nil && !fp.pointerDeltas {
 						n.pointerPos = fp.rect.Center()
 					}
 				}
@@ -1106,22 +1198,23 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 			if err != nil {
 				return err
 			}
-			switch e.Kind {
-			case protocol.Enter:
+			if e.Kind == protocol.Enter || e.Kind == protocol.Leave {
 				releaseBtns()
-				_ = n.device.Inject(protocol.Event{Kind: protocol.Move, Point: bounds.Clamp(e.Point)})
-			case protocol.Leave:
-				releaseBtns()
-			case protocol.Move:
-				e.Point = bounds.Clamp(e.Point)
-				_ = n.device.Inject(e)
-			case protocol.ButtonDown:
-				injectedBtns[e.ID] = e
-				_ = n.device.Inject(e)
-			case protocol.ButtonUp:
+			}
+			if e.Kind == protocol.ButtonUp {
+				if _, down := injectedBtns[e.ID]; !down {
+					continue
+				}
 				delete(injectedBtns, e.ID)
-				_ = n.device.Inject(e)
-			default:
+			}
+			e, wake := n.receivePointer(p, e, len(injectedKeys) != 0)
+			if wake {
+				n.device.Wake()
+			}
+			if e.Kind != 0 {
+				if e.Kind == protocol.ButtonDown {
+					injectedBtns[e.ID] = e
+				}
 				_ = n.device.Inject(e)
 			}
 
@@ -1277,7 +1370,7 @@ func (n *Node) handleInput(e protocol.Event) desktop.Decision {
 		}
 	}
 
-	// Multi-touch touchpad gestures always follow the active pointer focus.
+	// A swipe follows the cursor without taking over the pointer.
 	if e.Kind == protocol.Gesture {
 		return n.handleGestureLocked(e)
 	}
@@ -1442,6 +1535,8 @@ func (n *Node) handleGestureLocked(e protocol.Event) desktop.Decision {
 		return n.decisionLocked()
 	}
 
+	// Use the same screen as two-finger scrolling, regardless of which
+	// mouse or trackpad last moved the cursor.
 	target := n.effectivePointerTargetLocked()
 	if target == n.localName {
 		if cfg.HandleLocal && n.device != nil {
@@ -1465,6 +1560,9 @@ func (n *Node) handlePointerLocked(e protocol.Event) desktop.Decision {
 	target := n.effectivePointerTargetLocked()
 	// Edge-crossing mode while local.
 	if target == n.localName {
+		if src == RouteAny && len(n.peers) > 0 {
+			return n.localPointerLocked(e)
+		}
 		if n.routing.Pointer.Target == RouteEdge && e.Kind == protocol.Move && !e.Held {
 			return n.crossEdgeLocked(n.localName, n.device.Bounds(), e.Point, true)
 		}
@@ -1475,34 +1573,14 @@ func (n *Node) handlePointerLocked(e protocol.Event) desktop.Decision {
 	if peer == nil {
 		return n.reclaimAllLocked()
 	}
+	// A local absolute sample may race the focus notification before
+	// the native hook has switched to relative capture.
+	if e.Kind == protocol.Move {
+		return n.decisionLocked()
+	}
 
-	if e.Kind == protocol.Relative {
-		if n.routing.Pointer.Target == RouteEdge {
-			p := protocol.Point{X: n.pointerPos.X + e.X, Y: n.pointerPos.Y + e.Y}
-			if len(n.pressedKeys) == 0 && n.buttonCount == 0 {
-				if d, crossed := n.tryCrossRemoteLocked(peer, p); crossed {
-					return d
-				}
-			}
-			p = peer.rect.Clamp(p)
-			if p == n.pointerPos {
-				return n.decisionLocked()
-			}
-			n.pointerPos = p
-			e = protocol.Event{Kind: protocol.Move, Point: p}
-		}
-	} else if e.Kind == protocol.ButtonDown || e.Kind == protocol.ButtonUp {
-		if e.ID < uint16(len(n.pressedBtns)) {
-			down := e.Kind == protocol.ButtonDown
-			if n.pressedBtns[e.ID] != down {
-				n.pressedBtns[e.ID] = down
-				if down {
-					n.buttonCount++
-				} else {
-					n.buttonCount--
-				}
-			}
-		}
+	if !peer.pointerDeltas && n.routing.Pointer.Target == RouteEdge {
+		return n.sendLegacyPointerLocked(peer, e)
 	}
 
 	peer.queue.pushInput(codePointer, encodeEventBody(e))
@@ -1566,7 +1644,7 @@ func (n *Node) crossEdgeLocked(from string, rect protocol.Rect, point protocol.P
 		if p == nil {
 			continue
 		}
-		if local {
+		if from == n.localName {
 			inset := protocol.Rect{
 				X: rect.X + min(4, (rect.W-1)/2),
 				Y: rect.Y + min(4, (rect.H-1)/2),
@@ -1578,10 +1656,13 @@ func (n *Node) crossEdgeLocked(from string, rect protocol.Rect, point protocol.P
 			prev.queue.pushInput(codePointer, encodeEventBody(protocol.Event{Kind: protocol.Leave}))
 		}
 		n.pointerFocus = p.info.Name
-		n.pointerPos = nextPos
+		n.cursor = sharedCursor{}
+		if !p.pointerDeltas {
+			n.pointerPos = nextPos
+		}
+		n.broadcastFocusLocked()
 		p.queue.pushInput(codePointer, encodeEventBody(protocol.Event{Kind: protocol.Enter, Point: nextPos}))
 		n.syncClipboardToLocked(p)
-		n.broadcastFocusLocked()
 		n.notifyFocusLocked()
 		return n.decisionLocked()
 	}
@@ -1669,15 +1750,6 @@ func (n *Node) resolveEdgeNeighborLocked(from string, edge int, fromBounds proto
 		return "", protocol.Point{}, false
 	}
 	return name, edgePoint(edge, fromBounds, toBounds, point), true
-}
-
-func (n *Node) tryCrossRemoteLocked(peer *remotePeer, point protocol.Point) (desktop.Decision, bool) {
-	prev := n.pointerFocus
-	d := n.crossEdgeLocked(peer.info.Name, peer.rect, point, false)
-	if d.Warp || n.pointerFocus != prev {
-		return d, true
-	}
-	return d, false
 }
 
 func (n *Node) broadcastFocusLocked() {
