@@ -1,6 +1,6 @@
 cask "deskflow-go" do
-  version "0.2.1"
-  sha256 "6686993ea18efa9968dfc56fd7f44f8909c61496302d53b6e6bd437ebd983aa3"
+  version "0.2.2"
+  sha256 "78583e224c5e6ee9f1c1de798db9787a9ea5864dfe0fe152165b8b9579ec1d64"
 
   url "https://github.com/Zhaoyikaiii/deskflow-go/releases/download/v#{version}/DeskflowGo-#{version}-macOS-arm64.zip"
   name "Deskflow Go"
