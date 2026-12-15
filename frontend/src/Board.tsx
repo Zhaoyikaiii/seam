@@ -166,6 +166,7 @@ export function Board({ layout, status, selected, locked, onSelect, onMoveRect }
     : t("layout.boardDefault");
 
   const screenNames = Object.keys(liveRects);
+  const singleOnly = screenNames.length <= 1;
 
   return (
     <div className="board">
@@ -174,7 +175,13 @@ export function Board({ layout, status, selected, locked, onSelect, onMoveRect }
           <i />
           {caption}
         </span>
-        <span className="board-hint">{locked ? t("layout.boardHintLocked") : t("layout.boardHintDrag")}</span>
+        <span className="board-hint">
+          {locked
+            ? t("layout.boardHintLocked")
+            : singleOnly
+              ? t("layout.boardHintSingle")
+              : t("layout.boardHintDrag")}
+        </span>
       </div>
       <div
         ref={stageRef}

@@ -162,7 +162,7 @@ function preserveAlign(
 
 export function hasCompleteRects(layout: Layout): boolean {
   const names = Object.keys(layout.screens);
-  if (names.length < 2 || !layout.rects) return false;
+  if (names.length < 1 || !layout.rects) return false;
   if (Object.keys(layout.rects).length !== names.length) return false;
   return names.every((n) => {
     const r = layout.rects?.[n];
@@ -481,7 +481,7 @@ export function getScreenRelation(primary: ScreenRect, screen: ScreenRect): {
 
 export function validateLayout(layout: Layout): string {
   const names = Object.keys(layout.screens);
-  if (names.length < 2) return "至少保留本机和一台远程屏幕。";
+  if (names.length < 1) return "至少保留本机屏幕。";
   if (names.length > 32) return "布局最多可放置 32 台屏幕。";
   const cells = new Set(Object.values(layout.screens).map(keyOf));
   if (cells.size !== names.length) return "这个位置已经有屏幕。";

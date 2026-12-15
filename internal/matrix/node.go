@@ -278,23 +278,33 @@ func (n *Node) UpdateLayout(layout share.Layout) {
 
 func (n *Node) UpdateLayoutWithID(layout share.Layout, activeID string) {
 	n.mu.Lock()
-	n.applyLayoutLocked(layout, activeID, true)
+	snap := n.applyLayoutLocked(layout, activeID, true)
+	cb := n.observer.OnLayout
 	n.mu.Unlock()
+	if cb != nil {
+		cb(snap, activeID)
+	}
 }
 
 func (n *Node) ApplyLayoutPreset(id string) (share.Layout, bool) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	for i := range n.layoutPresets {
 		if n.layoutPresets[i].ID == id {
-			n.applyLayoutLocked(n.layoutPresets[i].Layout, id, true)
-			return CloneLayout(n.layout), true
+			snap := n.applyLayoutLocked(n.layoutPresets[i].Layout, id, true)
+			cb := n.observer.OnLayout
+			n.mu.Unlock()
+			if cb != nil {
+				cb(snap, id)
+			}
+			return snap, true
 		}
 	}
-	return CloneLayout(n.layout), false
+	cur := CloneLayout(n.layout)
+	n.mu.Unlock()
+	return cur, false
 }
 
-func (n *Node) applyLayoutLocked(layout share.Layout, activeID string, broadcast bool) {
+func (n *Node) applyLayoutLocked(layout share.Layout, activeID string, broadcast bool) share.Layout {
 	n.layout = CloneLayout(layout)
 	n.activeLayoutID = activeID
 	n.cells = make(map[share.Cell]string, len(layout.Screens))
@@ -308,9 +318,7 @@ func (n *Node) applyLayoutLocked(layout share.Layout, activeID string, broadcast
 			}
 		}
 	}
-	if n.observer.OnLayout != nil {
-		n.observer.OnLayout(CloneLayout(n.layout), activeID)
-	}
+	return CloneLayout(n.layout)
 }
 
 func (n *Node) SetClipboard(enabled bool) {
@@ -1046,13 +1054,17 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 				continue
 			}
 			n.mu.Lock()
-			n.applyLayoutLocked(lp.Layout, lp.ActiveID, false)
+			snap := n.applyLayoutLocked(lp.Layout, lp.ActiveID, false)
+			cb := n.observer.OnLayout
 			for name, other := range n.peers {
 				if name != p.info.Name {
 					other.queue.pushCtrl(codeLayout, slices.Clone(body))
 				}
 			}
 			n.mu.Unlock()
+			if cb != nil {
+				cb(snap, lp.ActiveID)
+			}
 
 		case codeFocus:
 			focus := string(body)
@@ -1294,7 +1306,11 @@ func (n *Node) executeActionLocked(b KeyBinding) desktop.Decision {
 	case ActionApplyLayout:
 		for i := range n.layoutPresets {
 			if n.layoutPresets[i].ID == b.Target {
-				n.applyLayoutLocked(n.layoutPresets[i].Layout, n.layoutPresets[i].ID, true)
+				snap := n.applyLayoutLocked(n.layoutPresets[i].Layout, n.layoutPresets[i].ID, true)
+				if cb := n.observer.OnLayout; cb != nil {
+					id := n.layoutPresets[i].ID
+					go cb(snap, id)
+				}
 				break
 			}
 		}

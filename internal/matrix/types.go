@@ -123,9 +123,10 @@ func (lp LayoutPreset) Clone() LayoutPreset {
 }
 
 // DefaultLayoutPresets creates common relative monitor arrangements (right, left, below).
+// When no remote device exists yet, returns an empty slice instead of fabricating a placeholder.
 func DefaultLayoutPresets(localName, remoteName string) []LayoutPreset {
 	if remoteName == "" {
-		remoteName = "macbook"
+		return []LayoutPreset{}
 	}
 	return []LayoutPreset{
 		{
@@ -167,15 +168,16 @@ func DefaultLayoutPresets(localName, remoteName string) []LayoutPreset {
 // DefaultRouting builds an intuitive initial routing state:
 // pointer crosses edges freely, keyboard follows pointer, audio converges to local speakers.
 func DefaultRouting(localName, remoteName string) RoutingState {
-	if remoteName == "" {
-		remoteName = "macbook"
+	sources := []string{}
+	if remoteName != "" {
+		sources = []string{remoteName}
 	}
 	return RoutingState{
 		Pointer:  PointerRoute{Source: RouteAny, Target: RouteEdge},
 		Keyboard: KeyboardRoute{Source: RouteAny, Target: RouteFollow},
 		Audio: AudioRoute{
 			Enabled:    true,
-			Sources:    []string{remoteName},
+			Sources:    sources,
 			Target:     localName,
 			MuteSource: true,
 		},
@@ -184,11 +186,25 @@ func DefaultRouting(localName, remoteName string) RoutingState {
 	}
 }
 
-// DefaultPresets creates three practical presets built around edge-crossing pointer,
+// DefaultPresets creates practical presets built around edge-crossing pointer,
 // any-keyboard follow, and one-click audio convergence.
 func DefaultPresets(localName, remoteName string) []Preset {
 	if remoteName == "" {
-		remoteName = "macbook"
+		return []Preset{
+			{
+				ID:       "hybrid",
+				Name:     "全局协作",
+				Shortcut: "Ctrl+Alt+1",
+				Pointer:  PointerRoute{Source: RouteAny, Target: RouteEdge},
+				Keyboard: KeyboardRoute{Source: RouteAny, Target: RouteFollow},
+				Audio: AudioRoute{
+					Enabled:    true,
+					Sources:    []string{},
+					Target:     localName,
+					MuteSource: true,
+				},
+			},
+		}
 	}
 	return []Preset{
 		{

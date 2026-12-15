@@ -988,60 +988,62 @@ function App() {
 
               {tab === "layout" && (
                 <div className="layout-view">
-                  <section className="preset-bar" aria-label={t("tab.layout")}>
-                    <div className="preset-list">
-                      {layoutPresets.map((lp) => {
-                        const active = activeLayoutId === lp.id;
-                        const bound = keymap.bindings.find((b) => b.action === "apply_layout" && b.target === lp.id);
-                        const keys = bound ? formatBindingKeys(bound, keymap.leader, mac) : [];
-                        return (
-                          <div key={lp.id} className={`preset-chip ${active ? "active" : ""}`}>
-                            <button type="button" className="preset-trigger" onClick={() => void applyLayoutPreset(lp.id)}>
-                              {active && <Check size={12} className="preset-check" />}
-                              <span className="preset-name">{lp.name}</span>
-                              {keys.length > 0 && <Keys items={keys} />}
-                            </button>
-                            {active && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="preset-tool"
-                                  title={t("layout.overwriteTip")}
-                                  aria-label={t("layout.overwriteTip")}
-                                  onClick={() => void overwriteLayoutPreset(lp.id)}
-                                >
-                                  <RefreshCw size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="preset-tool"
-                                  title={t("layout.renameTip")}
-                                  aria-label={t("layout.renameTip")}
-                                  onClick={() => setLayoutPresetModal({ mode: "rename", preset: lp })}
-                                >
-                                  <Pencil size={11} />
-                                </button>
-                                {layoutPresets.length > 1 && (
+                  {(layoutPresets.length > 0 || Object.keys(layout.screens).length > 1) && (
+                    <section className="preset-bar" aria-label={t("tab.layout")}>
+                      <div className="preset-list">
+                        {layoutPresets.map((lp) => {
+                          const active = activeLayoutId === lp.id;
+                          const bound = keymap.bindings.find((b) => b.action === "apply_layout" && b.target === lp.id);
+                          const keys = bound ? formatBindingKeys(bound, keymap.leader, mac) : [];
+                          return (
+                            <div key={lp.id} className={`preset-chip ${active ? "active" : ""}`}>
+                              <button type="button" className="preset-trigger" onClick={() => void applyLayoutPreset(lp.id)}>
+                                {active && <Check size={12} className="preset-check" />}
+                                <span className="preset-name">{lp.name}</span>
+                                {keys.length > 0 && <Keys items={keys} />}
+                              </button>
+                              {active && (
+                                <>
                                   <button
                                     type="button"
-                                    className="preset-tool danger-icon"
-                                    title={t("layout.deleteTip")}
-                                    aria-label={t("layout.deleteTip")}
-                                    onClick={() => void deleteLayoutPreset(lp.id)}
+                                    className="preset-tool"
+                                    title={t("layout.overwriteTip")}
+                                    aria-label={t("layout.overwriteTip")}
+                                    onClick={() => void overwriteLayoutPreset(lp.id)}
                                   >
-                                    <Trash2 size={11} />
+                                    <RefreshCw size={11} />
                                   </button>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <button type="button" className="button subtle compact" onClick={() => setLayoutPresetModal({ mode: "create" })}>
-                      <Plus size={13} /> {t("layout.saveAsPreset")}
-                    </button>
-                  </section>
+                                  <button
+                                    type="button"
+                                    className="preset-tool"
+                                    title={t("layout.renameTip")}
+                                    aria-label={t("layout.renameTip")}
+                                    onClick={() => setLayoutPresetModal({ mode: "rename", preset: lp })}
+                                  >
+                                    <Pencil size={11} />
+                                  </button>
+                                  {layoutPresets.length > 1 && (
+                                    <button
+                                      type="button"
+                                      className="preset-tool danger-icon"
+                                      title={t("layout.deleteTip")}
+                                      aria-label={t("layout.deleteTip")}
+                                      onClick={() => void deleteLayoutPreset(lp.id)}
+                                    >
+                                      <Trash2 size={11} />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <button type="button" className="button subtle compact" onClick={() => setLayoutPresetModal({ mode: "create" })}>
+                        <Plus size={13} /> {t("layout.saveAsPreset")}
+                      </button>
+                    </section>
+                  )}
 
                   <div className="layout-columns">
                     <section className="panel layout-panel" aria-labelledby="arrangement-title">
@@ -1282,10 +1284,10 @@ function App() {
 }
 
 const RESOLUTION_PRESETS = [
-  { label: "4K", w: 3840, h: 2160 },
-  { label: "2K", w: 2560, h: 1440 },
-  { label: "1080p", w: 1920, h: 1080 },
-  { label: "Mac 14\"", w: 1512, h: 982 },
+  { label: "4K", title: "4K (3840 × 2160)", w: 3840, h: 2160 },
+  { label: "2K", title: "2K (2560 × 1440)", w: 2560, h: 1440 },
+  { label: "1080p", title: "1080p (1920 × 1080)", w: 1920, h: 1080 },
+  { label: "14\"", title: "Mac 14\" (1512 × 982)", w: 1512, h: 982 },
 ] as const;
 
 const SIDE_BUTTONS: Array<{ side: EdgeSide; icon: typeof ArrowRight; labelKey: "layout.dir.left" | "layout.dir.right" | "layout.dir.up" | "layout.dir.down" }> = [
@@ -1375,7 +1377,7 @@ function Inspector({ name, layout, status, locked, onAlign, onResize, onRename, 
                 className={`res-chip ${rect && rect.w === rp.w && rect.h === rp.h ? "active" : ""}`}
                 disabled={locked}
                 onClick={() => onResize(name, rp.w, rp.h)}
-                title={`${rp.w} × ${rp.h}`}
+                title={rp.title}
               >
                 {rp.label}
               </button>

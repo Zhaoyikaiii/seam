@@ -108,8 +108,8 @@ func LoadLayout(path string) (Layout, error) {
 }
 
 func (l Layout) Validate() error {
-	if len(l.Screens) < 2 || len(l.Screens) > 32 {
-		return errors.New("layout must contain 2 to 32 screens")
+	if len(l.Screens) < 1 || len(l.Screens) > 32 {
+		return errors.New("layout must contain 1 to 32 screens")
 	}
 	primary, ok := l.Screens[l.Primary]
 	if !ok {
@@ -189,7 +189,7 @@ func (l Layout) Validate() error {
 
 // HasCompleteRects reports whether every screen in the layout has a valid ScreenRect.
 func (l Layout) HasCompleteRects() bool {
-	if len(l.Screens) < 2 || len(l.Rects) != len(l.Screens) {
+	if len(l.Screens) < 1 || len(l.Rects) != len(l.Screens) {
 		return false
 	}
 	for name := range l.Screens {

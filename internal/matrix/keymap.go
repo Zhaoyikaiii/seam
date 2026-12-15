@@ -111,20 +111,24 @@ func DefaultLeader() string {
 // DefaultKeymap creates a minimal, focused Leader Key setup centered on
 // choosing which pointer drives edge-crossing and where audio converges.
 func DefaultKeymap(localName, remoteName string) Keymap {
-	if remoteName == "" {
-		remoteName = "macbook"
+	bindings := []KeyBinding{
+		{ID: "ptr-any", Label: "指针 · 任意设备跨屏", Mode: BindModeLeader, Sequence: "m a", Action: ActionSetPointer, Source: RouteAny, Target: RouteEdge, Pinned: true},
 	}
+	if remoteName != "" {
+		bindings = append(bindings, KeyBinding{ID: "ptr-remote", Label: "指针 · 使用 " + remoteName, Mode: BindModeLeader, Sequence: "m r", Action: ActionSetPointer, Source: remoteName, Target: RouteEdge, Pinned: true})
+	}
+	bindings = append(bindings,
+		KeyBinding{ID: "ptr-local", Label: "指针 · 使用本机", Mode: BindModeLeader, Sequence: "m l", Action: ActionSetPointer, Source: localName, Target: RouteEdge, Pinned: true},
+		KeyBinding{ID: "aud-local", Label: "声音 · 汇聚到本机", Mode: BindModeLeader, Sequence: "a l", Action: ActionSetAudio, Target: localName, Pinned: true},
+	)
+	if remoteName != "" {
+		bindings = append(bindings, KeyBinding{ID: "aud-remote", Label: "声音 · 汇聚到 " + remoteName, Mode: BindModeLeader, Sequence: "a r", Action: ActionSetAudio, Target: remoteName, Pinned: true})
+	}
+	bindings = append(bindings, KeyBinding{ID: "aud-toggle", Label: "声音 · 开关汇聚", Mode: BindModeLeader, Sequence: "a t", Action: ActionToggleAudio, Pinned: true})
 	km := Keymap{
 		Leader:    DefaultLeader(),
 		TimeoutMs: 1500,
-		Bindings: []KeyBinding{
-			{ID: "ptr-any", Label: "指针 · 任意设备跨屏", Mode: BindModeLeader, Sequence: "m a", Action: ActionSetPointer, Source: RouteAny, Target: RouteEdge, Pinned: true},
-			{ID: "ptr-remote", Label: "指针 · 使用 " + remoteName, Mode: BindModeLeader, Sequence: "m r", Action: ActionSetPointer, Source: remoteName, Target: RouteEdge, Pinned: true},
-			{ID: "ptr-local", Label: "指针 · 使用本机", Mode: BindModeLeader, Sequence: "m l", Action: ActionSetPointer, Source: localName, Target: RouteEdge, Pinned: true},
-			{ID: "aud-local", Label: "声音 · 汇聚到本机", Mode: BindModeLeader, Sequence: "a l", Action: ActionSetAudio, Target: localName, Pinned: true},
-			{ID: "aud-remote", Label: "声音 · 汇聚到 " + remoteName, Mode: BindModeLeader, Sequence: "a r", Action: ActionSetAudio, Target: remoteName, Pinned: true},
-			{ID: "aud-toggle", Label: "声音 · 开关汇聚", Mode: BindModeLeader, Sequence: "a t", Action: ActionToggleAudio, Pinned: true},
-		},
+		Bindings:  bindings,
 	}
 	km.Clean()
 	return km

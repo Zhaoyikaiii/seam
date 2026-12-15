@@ -108,6 +108,16 @@ func (cfg *Config) ensureScreenInLayout(name string) bool {
 					cfg.Layout.Rects = nil
 					cfg.Layout.Rects = cfg.Layout.ResolveRects(sizes)
 				}
+				local := cfg.localName()
+				if len(cfg.LayoutPresets) == 0 {
+					cfg.LayoutPresets = matrix.DefaultLayoutPresets(local, name)
+					if len(cfg.LayoutPresets) > 0 {
+						cfg.ActiveLayoutID = cfg.LayoutPresets[0].ID
+					}
+				}
+				if len(cfg.Presets) <= 1 && (len(cfg.Presets) == 0 || cfg.Presets[0].ID == "hybrid") {
+					cfg.Presets = matrix.DefaultPresets(local, name)
+				}
 				return true
 			}
 		}
@@ -179,9 +189,13 @@ func (cfg *Config) clean() error {
 	} else {
 		cfg.Keymap.Clean()
 	}
-	if len(cfg.LayoutPresets) == 0 {
+	if len(cfg.LayoutPresets) == 0 && remote != "" {
 		cfg.LayoutPresets = matrix.DefaultLayoutPresets(local, remote)
-		cfg.ActiveLayoutID = cfg.LayoutPresets[0].ID
+		if len(cfg.LayoutPresets) > 0 {
+			cfg.ActiveLayoutID = cfg.LayoutPresets[0].ID
+		}
+	} else if cfg.LayoutPresets == nil {
+		cfg.LayoutPresets = []matrix.LayoutPreset{}
 	}
 	cfg.PanelShortcut = matrix.NormalizeChord(cfg.PanelShortcut)
 	if cfg.PanelShortcut == "" {
@@ -206,23 +220,22 @@ func loadConfig(dir string) (Config, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		name, _ := os.Hostname()
 		name = strings.ToLower(strings.TrimSpace(name))
-		if !share.ValidName(name) || name == "macbook" {
-			name = "windows"
+		if !share.ValidName(name) {
+			name = "desktop"
 		}
-		layout := share.Layout{Primary: name, Screens: map[string]share.Cell{name: {}, "macbook": {Column: 1}}}
-		layoutPresets := matrix.DefaultLayoutPresets(name, "macbook")
+		layout := share.Layout{Primary: name, Screens: map[string]share.Cell{name: {}}}
 		cfg := Config{
 			Mode:           "host",
 			Name:           name,
 			Listen:         ":24800",
 			Clipboard:      true,
 			Layout:         layout,
-			LayoutPresets:  layoutPresets,
-			ActiveLayoutID: layoutPresets[0].ID,
+			LayoutPresets:  []matrix.LayoutPreset{},
+			ActiveLayoutID: "",
 			TrustedPeers:   make(map[string]string),
-			Routing:        matrix.DefaultRouting(name, "macbook"),
-			Presets:        matrix.DefaultPresets(name, "macbook"),
-			Keymap:         matrix.DefaultKeymap(name, "macbook"),
+			Routing:        matrix.DefaultRouting(name, ""),
+			Presets:        matrix.DefaultPresets(name, ""),
+			Keymap:         matrix.DefaultKeymap(name, ""),
 			PanelShortcut:  matrix.DefaultPanelShortcut(),
 		}
 		return cfg, nil
@@ -234,7 +247,62 @@ func loadConfig(dir string) (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("读取桌面设置: %w", err)
 	}
-	return cfg, cfg.clean()
+	migrated := stripLegacyPlaceholder(&cfg)
+	if err := cfg.clean(); err != nil {
+		return Config{}, err
+	}
+	if migrated {
+		_ = saveConfig(dir, cfg)
+	}
+	return cfg, nil
+}
+
+// stripLegacyPlaceholder removes the old auto-generated fake "macbook" placeholder
+// from configs that have no paired devices yet so the workspace reflects real machines.
+func stripLegacyPlaceholder(cfg *Config) bool {
+	if len(cfg.TrustedPeers) > 0 || cfg.Layout.Primary == "macbook" {
+		return false
+	}
+	if _, hasFake := cfg.Layout.Screens["macbook"]; !hasFake || len(cfg.Layout.Screens) != 2 {
+		return false
+	}
+	// Only migrate automatically if the layout presets still carry the legacy generated IDs/names.
+	hasLegacyPreset := false
+	for _, lp := range cfg.LayoutPresets {
+		if (lp.ID == "layout-right" || lp.ID == "layout-left" || lp.ID == "layout-bottom") &&
+			strings.HasPrefix(lp.Name, "macbook ") {
+			hasLegacyPreset = true
+			break
+		}
+	}
+	if !hasLegacyPreset {
+		return false
+	}
+	local := cfg.localName()
+	delete(cfg.Layout.Screens, "macbook")
+	delete(cfg.Layout.Rects, "macbook")
+	cfg.LayoutPresets = []matrix.LayoutPreset{}
+	cfg.ActiveLayoutID = ""
+	if cfg.Routing.Pointer.Source == "macbook" {
+		cfg.Routing.Pointer.Source = matrix.RouteAny
+	}
+	if cfg.Routing.Pointer.Target == "macbook" {
+		cfg.Routing.Pointer.Target = matrix.RouteEdge
+	}
+	if cfg.Routing.Audio.Target == "macbook" {
+		cfg.Routing.Audio.Target = local
+	}
+	cfg.Routing.Audio.Sources = []string{}
+	cfg.Presets = matrix.DefaultPresets(local, "")
+	filtered := make([]matrix.KeyBinding, 0, len(cfg.Keymap.Bindings))
+	for _, b := range cfg.Keymap.Bindings {
+		if b.Source == "macbook" || b.Target == "macbook" {
+			continue
+		}
+		filtered = append(filtered, b)
+	}
+	cfg.Keymap.Bindings = filtered
+	return true
 }
 
 func saveConfig(dir string, cfg Config) error {

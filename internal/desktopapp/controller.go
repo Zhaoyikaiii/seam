@@ -304,11 +304,28 @@ func (c *Controller) triggerOpenPanel() {
 func (c *Controller) authorizeIncoming(ctx context.Context, req matrix.PairRequest, onWait func()) bool {
 	c.mu.Lock()
 	if c.config.isTrustedFingerprint(req.Fingerprint) {
-		if c.config.ensureScreenInLayout(req.Name) && c.node != nil {
-			c.node.UpdateLayout(c.config.Layout)
+		var (
+			needUpdate     bool
+			updatedLayout  share.Layout
+			updatedPresets []matrix.LayoutPreset
+			updatedRouting []matrix.Preset
+			node           = c.node
+		)
+		if c.config.ensureScreenInLayout(req.Name) {
+			c.status.Layout = matrix.CloneLayout(c.config.Layout)
+			c.status.ActiveLayoutID = c.config.ActiveLayoutID
 			_ = saveConfig(c.dir, c.config)
+			updatedLayout = matrix.CloneLayout(c.config.Layout)
+			updatedPresets = cloneLayoutPresets(c.config.LayoutPresets)
+			updatedRouting = clonePresets(c.config.Presets)
+			needUpdate = true
 		}
 		c.mu.Unlock()
+		if needUpdate && node != nil {
+			node.SetPresets(updatedRouting)
+			node.SetLayoutPresets(updatedPresets)
+			node.UpdateLayout(updatedLayout)
+		}
 		return true
 	}
 
@@ -343,12 +360,29 @@ func (c *Controller) authorizeIncoming(ctx context.Context, req matrix.PairReque
 		if ok {
 			c.mu.Lock()
 			c.config.trustPeer(req.Fingerprint, req.Name)
-			if c.config.ensureScreenInLayout(req.Name) && c.node != nil {
-				c.node.UpdateLayout(c.config.Layout)
+			var (
+				needUpdate     bool
+				updatedLayout  share.Layout
+				updatedPresets []matrix.LayoutPreset
+				updatedRouting []matrix.Preset
+				node           = c.node
+			)
+			if c.config.ensureScreenInLayout(req.Name) {
+				c.status.Layout = matrix.CloneLayout(c.config.Layout)
+				c.status.ActiveLayoutID = c.config.ActiveLayoutID
+				updatedLayout = matrix.CloneLayout(c.config.Layout)
+				updatedPresets = cloneLayoutPresets(c.config.LayoutPresets)
+				updatedRouting = clonePresets(c.config.Presets)
+				needUpdate = true
 			}
 			_ = saveConfig(c.dir, c.config)
 			c.record("success", fmt.Sprintf("已接受 %s 并建立加密互联", req.Name))
 			c.mu.Unlock()
+			if needUpdate && node != nil {
+				node.SetPresets(updatedRouting)
+				node.SetLayoutPresets(updatedPresets)
+				node.UpdateLayout(updatedLayout)
+			}
 		} else {
 			c.mu.Lock()
 			c.record("info", fmt.Sprintf("已拒绝 %s 的连接请求", req.Name))
@@ -552,13 +586,30 @@ func (c *Controller) ConnectPeer(address, fingerprint, name string) error {
 			OnAccepted: func(remoteName, remoteOS, remoteFP string) {
 				c.mu.Lock()
 				c.config.trustPeer(remoteFP, remoteName)
-				if c.config.ensureScreenInLayout(remoteName) && c.node != nil {
-					c.node.UpdateLayout(c.config.Layout)
+				var (
+					needUpdate     bool
+					updatedLayout  share.Layout
+					updatedPresets []matrix.LayoutPreset
+					updatedRouting []matrix.Preset
+					node           = c.node
+				)
+				if c.config.ensureScreenInLayout(remoteName) {
+					c.status.Layout = matrix.CloneLayout(c.config.Layout)
+					c.status.ActiveLayoutID = c.config.ActiveLayoutID
+					updatedLayout = matrix.CloneLayout(c.config.Layout)
+					updatedPresets = cloneLayoutPresets(c.config.LayoutPresets)
+					updatedRouting = clonePresets(c.config.Presets)
+					needUpdate = true
 				}
 				_ = saveConfig(c.dir, c.config)
 				c.outgoing = nil
 				c.record("success", fmt.Sprintf("%s (%s) 已接受并建立互联", remoteName, remoteOS))
 				c.mu.Unlock()
+				if needUpdate && node != nil {
+					node.SetPresets(updatedRouting)
+					node.SetLayoutPresets(updatedPresets)
+					node.UpdateLayout(updatedLayout)
+				}
 			},
 		})
 		if err != nil && dialCtx.Err() == nil && bgCtx.Err() == nil {
@@ -656,22 +707,34 @@ func (c *Controller) ForgetTrusted(fingerprint string) error {
 
 func (c *Controller) Save(cfg Config) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := cfg.clean(); err != nil {
+		c.mu.Unlock()
 		return err
 	}
 	if err := saveConfig(c.dir, cfg); err != nil {
+		c.mu.Unlock()
 		return err
 	}
 	c.config = cfg.clone()
 	c.status.LocalName = c.config.localName()
 	c.status.Routing = c.config.Routing.Clone()
-	if c.node != nil {
-		c.node.UpdateLayoutWithID(c.config.Layout, c.config.ActiveLayoutID)
-		c.node.SetClipboard(c.config.Clipboard)
+	c.status.Layout = matrix.CloneLayout(c.config.Layout)
+	c.status.ActiveLayoutID = c.config.ActiveLayoutID
+	layoutSnap := matrix.CloneLayout(c.config.Layout)
+	activeLayoutID := c.config.ActiveLayoutID
+	clipboard := c.config.Clipboard
+	localName := c.config.localName()
+	listenPort := c.status.ListenPort
+	node := c.node
+	disc := c.disc
+	c.mu.Unlock()
+
+	if node != nil {
+		node.UpdateLayoutWithID(layoutSnap, activeLayoutID)
+		node.SetClipboard(clipboard)
 	}
-	if c.disc != nil {
-		c.disc.SetSelf(c.config.localName(), c.status.ListenPort)
+	if disc != nil {
+		disc.SetSelf(localName, listenPort)
 	}
 	return nil
 }
@@ -679,21 +742,22 @@ func (c *Controller) Save(cfg Config) error {
 // SaveLayoutPresets persists saved relative screen arrangements and updates the live node.
 func (c *Controller) SaveLayoutPresets(presets []matrix.LayoutPreset) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(presets) == 0 {
-		return errors.New("至少保留一个常用位置方案")
-	}
 	for _, lp := range presets {
 		if err := lp.Layout.Validate(); err != nil {
+			c.mu.Unlock()
 			return err
 		}
 	}
 	c.config.LayoutPresets = cloneLayoutPresets(presets)
 	if err := saveConfig(c.dir, c.config); err != nil {
+		c.mu.Unlock()
 		return err
 	}
-	if c.node != nil {
-		c.node.SetLayoutPresets(c.config.LayoutPresets)
+	snap := cloneLayoutPresets(c.config.LayoutPresets)
+	node := c.node
+	c.mu.Unlock()
+	if node != nil {
+		node.SetLayoutPresets(snap)
 	}
 	return nil
 }
