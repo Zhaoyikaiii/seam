@@ -124,6 +124,17 @@ export interface LeaderState {
   hints: LeaderHint[];
 }
 
+/**
+ * LinkRecovery describes the most recent interruption, even when the
+ * command panel was hidden at the instant the link stopped responding.
+ */
+export interface LinkRecovery {
+  name: string;
+  state: string;
+  attempt: number;
+  limit: number;
+}
+
 export interface OutgoingPair {
   name: string;
   os: string;
@@ -219,6 +230,7 @@ export interface Status {
   discovered: DiscoveredDevice[];
   pending: PendingPair[];
   outgoing: OutgoingPair | null;
+  recovery: LinkRecovery | null;
   routing: RoutingState;
   layout: Layout;
   activeLayoutId: string;
@@ -257,6 +269,8 @@ export const Controller = {
   disconnectAll: bind<[], void>("Controller.DisconnectAll", () => []),
   /** DisconnectPeer closes a single connected peer session without stopping LAN discovery. */
   disconnectPeer: bind<[string], void>("Controller.DisconnectPeer", (name: string) => [name]),
+  /** DismissRecovery also stops a pending retry, but never an established link. */
+  dismissRecovery: bind<[string], void>("Controller.DismissRecovery", (name: string) => [name]),
   /** ForgetTrusted removes a previously paired device from the trusted list. */
   forgetTrusted: bind<[string], void>("Controller.ForgetTrusted", (fingerprint: string) => [fingerprint]),
   /** InstallUpdateTag pulls and verifies the release archive for tag (or latest if empty). */

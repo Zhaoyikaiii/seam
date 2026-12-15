@@ -90,6 +90,7 @@ type Status struct {
 	Discovered    []DiscoveredDevice      `json:"discovered"`
 	Pending       []PendingPair           `json:"pending"`
 	Outgoing      *OutgoingPair           `json:"outgoing"`
+	Recovery      *LinkRecovery           `json:"recovery"`
 	Routing        matrix.RoutingState     `json:"routing"`
 	Layout         share.Layout            `json:"layout"`
 	ActiveLayoutID string                  `json:"activeLayoutId"`
@@ -123,6 +124,8 @@ type Controller struct {
 	pending             map[string]*pendingEntry
 	outgoing            *OutgoingPair
 	outgoingCancel      context.CancelFunc
+	outgoingCtx         context.Context
+	recoveredAt         time.Time
 	reqSeq              atomic.Uint64
 	openPanel           func()
 	upd                 *updater.Manager
@@ -421,6 +424,9 @@ func (c *Controller) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	status := c.status
+	if status.Recovery != nil && status.Recovery.State == "restored" && time.Since(c.recoveredAt) > 6*time.Second {
+		status.Recovery = nil
+	}
 	connectedNames := make(map[string]bool)
 	if node != nil && c.node == node {
 		status.Focus = snap.PointerFocus
@@ -433,6 +439,9 @@ func (c *Controller) Status() Status {
 		status.Leader = snap.Leader
 		peers := make(map[string]DeviceStatus, len(snap.Peers))
 		for name, p := range snap.Peers {
+			if p.Stalled {
+				status.Recovery = &LinkRecovery{Name: name, State: "stalled"}
+			}
 			connectedNames[name] = true
 			peers[name] = DeviceStatus{
 				OS:           p.OS,
@@ -563,6 +572,8 @@ func (c *Controller) ConnectPeer(address, fingerprint, name string) error {
 	}
 	dialCtx, dialCancel := context.WithCancel(bgCtx)
 	c.outgoingCancel = dialCancel
+	c.outgoingCtx = dialCtx
+	c.status.Recovery = nil
 	code := ""
 	if fingerprint != "" {
 		code = discovery.PairCode(c.pin, fingerprint)
@@ -580,17 +591,17 @@ func (c *Controller) ConnectPeer(address, fingerprint, name string) error {
 
 	cliTLS, err := transport.PairingClientConfig(c.cert, c.key, fingerprint)
 	if err != nil {
-		c.clearOutgoing(dialCancel)
+		c.clearOutgoing(dialCtx, dialCancel)
 		return err
 	}
 
 	go func() {
-		defer c.clearOutgoing(dialCancel)
+		defer c.clearOutgoing(dialCtx, dialCancel)
 		err := node.DialPeer(dialCtx, address, cliTLS, matrix.DialCallbacks{
 			ExpectApproval: true,
 			OnWait: func(remoteName, remoteOS, remoteFP string) {
 				c.mu.Lock()
-				if c.outgoing != nil {
+				if c.outgoingCtx == dialCtx && c.outgoing != nil {
 					c.outgoing.Name = remoteName
 					c.outgoing.OS = remoteOS
 					c.outgoing.Fingerprint = remoteFP
@@ -602,6 +613,11 @@ func (c *Controller) ConnectPeer(address, fingerprint, name string) error {
 			},
 			OnAccepted: func(remoteName, remoteOS, remoteFP string) {
 				c.mu.Lock()
+				if c.outgoingCtx != dialCtx || dialCtx.Err() != nil {
+					c.mu.Unlock()
+					return
+				}
+				name, fingerprint = remoteName, remoteFP
 				c.config.trustPeer(remoteFP, remoteName)
 				var (
 					needUpdate     bool
@@ -629,6 +645,9 @@ func (c *Controller) ConnectPeer(address, fingerprint, name string) error {
 				}
 			},
 		})
+		for errors.Is(err, matrix.ErrLinkTimeout) && dialCtx.Err() == nil {
+			err = c.retryLink(dialCtx, node, name, address, fingerprint)
+		}
 		if err != nil && dialCtx.Err() == nil && bgCtx.Err() == nil {
 			c.mu.Lock()
 			c.status.Error = err.Error()
@@ -639,10 +658,12 @@ func (c *Controller) ConnectPeer(address, fingerprint, name string) error {
 	return nil
 }
 
-func (c *Controller) clearOutgoing(cancel context.CancelFunc) {
+func (c *Controller) clearOutgoing(ctx context.Context, cancel context.CancelFunc) {
 	c.mu.Lock()
-	if c.outgoing != nil {
+	if c.outgoingCtx == ctx {
 		c.outgoing = nil
+		c.outgoingCtx = nil
+		c.outgoingCancel = nil
 	}
 	c.mu.Unlock()
 	cancel()
@@ -654,6 +675,11 @@ func (c *Controller) CancelConnect() {
 	cancel := c.outgoingCancel
 	c.outgoing = nil
 	c.outgoingCancel = nil
+	c.outgoingCtx = nil
+	if r := c.status.Recovery; r != nil && r.State == "retrying" {
+		c.status.Recovery = nil
+		c.record("info", "已取消重连 "+r.Name)
+	}
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -692,6 +718,7 @@ func (c *Controller) RejectPair(id string) error {
 
 // DisconnectPeer closes a single connected peer session without stopping LAN discovery.
 func (c *Controller) DisconnectPeer(name string) {
+	c.DismissRecovery(name)
 	c.mu.Lock()
 	node := c.node
 	c.mu.Unlock()
@@ -705,6 +732,7 @@ func (c *Controller) DisconnectAll() {
 	c.CancelConnect()
 	c.mu.Lock()
 	node := c.node
+	c.status.Recovery = nil
 	c.mu.Unlock()
 	if node != nil {
 		node.DisconnectAll()
@@ -717,6 +745,12 @@ func (c *Controller) ForgetTrusted(fingerprint string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.config.TrustedPeers != nil {
+		if r := c.status.Recovery; r != nil && r.State == "retrying" && c.config.TrustedPeers[fp] == r.Name {
+			if c.outgoingCancel != nil {
+				c.outgoingCancel()
+			}
+			c.status.Recovery = nil
+		}
 		delete(c.config.TrustedPeers, fp)
 	}
 	return saveConfig(c.dir, c.config)
@@ -1106,6 +1140,10 @@ func (c *Controller) onPeer(p matrix.PeerInfo) {
 		node           = c.node
 	)
 	if p.Connected {
+		if r := c.status.Recovery; r != nil && r.Name == p.Name {
+			c.status.Recovery = &LinkRecovery{Name: p.Name, State: "restored"}
+			c.recoveredAt = time.Now()
+		}
 		c.record("success", fmt.Sprintf("%s (%s) 已互联", p.Name, p.OS))
 		if p.Width > 0 && p.Height > 0 && c.syncDeviceResolutionLocked(p.Name, p.Width, p.Height) {
 			_ = saveConfig(c.dir, c.config)
@@ -1113,7 +1151,13 @@ func (c *Controller) onPeer(p matrix.PeerInfo) {
 			updatedPresets = cloneLayoutPresets(c.config.LayoutPresets)
 			needPush = true
 		}
+	} else if p.TimedOut {
+		c.status.Recovery = &LinkRecovery{Name: p.Name, State: "lost"}
+		c.record("error", p.Name+" 响应超时，已停止转发输入")
 	} else {
+		if r := c.status.Recovery; r != nil && r.Name == p.Name {
+			c.status.Recovery = nil
+		}
 		c.record("info", p.Name+" 已断开")
 	}
 	c.mu.Unlock()

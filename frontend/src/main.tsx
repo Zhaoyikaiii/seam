@@ -624,18 +624,26 @@ function App() {
   }
 
   const activeName = status.activePointer === localName ? t("common.local") : status.activePointer;
+  const recovery = status.recovery;
+  const recoveryLabel = recovery?.state === "stalled" ? t("recovery.stalled")
+    : recovery?.state === "retrying" ? t("recovery.retrying")
+    : recovery?.state === "restored" ? t("recovery.restored")
+    : recovery?.state === "failed" ? t("recovery.failed")
+    : t("recovery.lost");
+  const interrupted = recovery && recovery.state !== "restored";
+  const showWarning = interrupted && (recovery.state === "stalled" || !connections);
   const summary = (
-    <span className={`status-pill ${connections > 0 ? "success" : outgoing ? "pending" : ""}`}>
+    <span className={`status-pill ${showWarning ? "pending" : connections > 0 ? "success" : outgoing ? "pending" : ""}`}>
       <i />
-      {connections > 0
+      {showWarning ? recoveryLabel : connections > 0
         ? t("status.linkedCount", { n: connections })
         : outgoing
           ? t("status.waitingAccept")
           : discovered.length > 0
             ? t("status.foundCount", { n: discovered.length })
             : t("status.lanReady")}
-      {connections === 1 && <Latency ms={Object.values(status.peers)[0].rttMs} />}
-      {connections > 0 && activeName && (
+      {!showWarning && connections === 1 && <Latency ms={Object.values(status.peers)[0].rttMs} />}
+      {!showWarning && connections > 0 && activeName && (
         <span className="pointer-now" title={t("matrix.ptrSourceNow", { name: status.activePointer })}>
           <MousePointer2 size={12} /> <span>{t("matrix.ptrSourceNow", { name: activeName })}</span>
         </span>
@@ -924,6 +932,40 @@ function App() {
 
   return (
     <div className="app-shell">
+      {recovery && (
+        <div className={`pair-banner recovery-banner ${interrupted ? "outgoing" : "incoming"}`} role="status" aria-live="polite">
+          <span className="pair-banner-icon">
+            {recovery.state === "retrying" ? <RefreshCw size={14} className="spin" />
+              : interrupted ? <CircleAlert size={15} /> : <CircleCheck size={15} />}
+          </span>
+          <div className="pair-banner-text">
+            <strong title={recovery.name}>{recovery.name}</strong>
+            <b>{recoveryLabel}</b>
+            {recovery.state === "retrying" && (
+              <span className="retry-count">{t("recovery.attempt", { n: recovery.attempt, total: recovery.limit })}</span>
+            )}
+            {interrupted && <span>{recovery.state === "stalled" ? t("recovery.stalledDetail")
+              : status.focus === localName && status.keyboardFocus === localName ? t("recovery.local") : t("recovery.stopped")}</span>}
+          </div>
+          <div className="pair-banner-actions">
+            {recovery.state === "stalled" ? (
+              <button type="button" className="button secondary compact" onClick={() => void Controller.disconnectPeer(recovery.name)}>{t("recovery.disconnect")}</button>
+            ) : recovery.state === "retrying" ? (
+              <button type="button" className="button secondary compact" onClick={() => void Controller.dismissRecovery(recovery.name)}>{t("recovery.cancel")}</button>
+            ) : (
+              <>
+                {interrupted && tab !== "connection" && (
+                  <button type="button" className="button secondary compact" onClick={() => {
+                    void Controller.refreshDiscovery();
+                    navigate("connection");
+                  }}>{t("status.findDevices")}</button>
+                )}
+                <button type="button" className="icon-button" aria-label={t("recovery.dismiss")} onClick={() => void Controller.dismissRecovery(recovery.name)}><X size={14} /></button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       {/* Global 1-Click Incoming Pair Approval Banner */}
       {pending.map((req) => (
         <div key={req.id} className="pair-banner incoming" role="alertdialog" aria-label={t("pair.incomingText")}>

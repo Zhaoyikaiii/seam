@@ -30,8 +30,12 @@ const (
 	approvalTimeout   = 45 * time.Second
 	heartbeatInterval = time.Second
 	heartbeatTimeout  = 15 * time.Second
+	inputTimeout      = 3 * heartbeatInterval
 	writeTimeout      = 3 * time.Second
 )
+
+// ErrLinkTimeout is returned only for an established, unresponsive session.
+var ErrLinkTimeout = errors.New("设备响应超时，已停止转发输入")
 
 type PairRequest struct {
 	Name        string
@@ -217,7 +221,9 @@ func (n *Node) Snapshot() Snapshot {
 	for name, p := range n.peers {
 		info := p.info
 		info.RTTMillis = -1
-		if time.Since(p.lastReply) < 4*heartbeatInterval {
+		age := time.Since(p.lastReply)
+		info.Stalled = p.pointerDeltas && !p.lastReply.IsZero() && age >= 2*heartbeatInterval
+		if !info.Stalled && p.rtt > 0 && age < 4*heartbeatInterval {
 			info.RTTMillis = float64(p.rtt) / float64(time.Millisecond)
 		}
 		peers[name] = info
@@ -770,7 +776,8 @@ func (n *Node) dialOnce(ctx context.Context, address string, tlsCfg *tls.Config)
 }
 
 func (n *Node) runPeerSession(parent context.Context, conn net.Conn, isServer bool, cb DialCallbacks) error {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, endSession := context.WithCancelCause(parent)
+	cancel := func() { endSession(context.Canceled) }
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
@@ -887,6 +894,7 @@ approved:
 		fingerprint:   remoteFP,
 		rect:          remoteHello.Bounds,
 		pointerDeltas: localHello.PointerDeltas && remoteHello.PointerDeltas,
+		lastReply:     time.Now(),
 		queue:         newPeerQueue(),
 		cancel:        cancel,
 	}
@@ -934,6 +942,7 @@ approved:
 	}
 	n.logger.Printf("peer %q (%s) connected", p.info.Name, p.info.OS)
 
+	timedOut := false
 	defer func() {
 		p.queue.close()
 		n.mixer.Remove(p.info.Name)
@@ -958,6 +967,7 @@ approved:
 		n.device.Wake()
 		info := p.info
 		info.Connected = false
+		info.TimedOut = timedOut
 		if n.observer.OnPeer != nil {
 			n.observer.OnPeer(info)
 		}
@@ -967,23 +977,31 @@ approved:
 		n.logger.Printf("peer %q disconnected", p.info.Name)
 	}()
 
-	if err := conn.SetReadDeadline(time.Now().Add(heartbeatTimeout)); err != nil {
-		return err
-	}
-
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- n.writeLoop(ctx, conn, writer, p)
-		cancel()
+		err := n.writeLoop(ctx, conn, writer, p)
+		endSession(err)
+		writeDone <- err
 	}()
 
-	readErr := n.readLoop(conn, reader, p)
-	cancel()
+	readErr := n.readLoop(ctx, conn, reader, p)
+	endSession(readErr)
 	writeErr := <-writeDone
-	if writeErr != nil && parent.Err() == nil && !errors.Is(writeErr, context.Canceled) {
+	// A manual disconnect also forces socket deadlines. Only the
+	// original failure should decide whether to reconnect.
+	cause := context.Cause(ctx)
+	if parent.Err() != nil || errors.Is(cause, context.Canceled) {
+		return nil
+	}
+	var timeout net.Error
+	if errors.As(cause, &timeout) && timeout.Timeout() {
+		timedOut = true
+		return ErrLinkTimeout
+	}
+	if writeErr != nil && !errors.Is(writeErr, context.Canceled) {
 		return writeErr
 	}
-	if errors.Is(readErr, net.ErrClosed) || (ctx.Err() != nil && parent.Err() != nil) {
+	if errors.Is(readErr, net.ErrClosed) {
 		return nil
 	}
 	return readErr
@@ -1053,7 +1071,7 @@ func (n *Node) writeLoop(ctx context.Context, conn net.Conn, writer *protocol.Wr
 	}
 }
 
-func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) error {
+func (n *Node) readLoop(ctx context.Context, conn net.Conn, reader *protocol.Reader, p *remotePeer) error {
 	injectedKeys := make(map[uint16]protocol.Event)
 	injectedBtns := make(map[uint16]protocol.Event)
 	releaseKeys := func() {
@@ -1076,13 +1094,26 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 		releaseBtns()
 	}()
 
+	// Shared-pointer peers echo probes every second. A stream of input
+	// from a peer that no longer receives our events must not keep the
+	// mouse captured. Older peers only send a one-way heartbeat.
+	deadline := time.Now().Add(heartbeatTimeout)
+	if p.pointerDeltas {
+		deadline = p.lastReply.Add(inputTimeout)
+	}
 	for {
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		raw, err := reader.Next(protocol.MaxFrame)
 		if err != nil {
 			return err
 		}
-		if err := conn.SetReadDeadline(time.Now().Add(heartbeatTimeout)); err != nil {
-			return err
+		if !p.pointerDeltas {
+			deadline = time.Now().Add(heartbeatTimeout)
 		}
 		code, body := protocol.Parts(raw)
 		switch code {
@@ -1095,6 +1126,9 @@ func (n *Node) readLoop(conn net.Conn, reader *protocol.Reader, p *remotePeer) e
 			n.mu.Lock()
 			if len(body) == 8 && p.pingSent != 0 && protocol.BE.Uint64(body) == uint64(p.pingSent) {
 				p.lastReply = time.Now()
+				if p.pointerDeltas {
+					deadline = p.lastReply.Add(inputTimeout)
+				}
 				p.rtt = probeTime() - p.pingSent
 				p.pingSent = 0
 			}

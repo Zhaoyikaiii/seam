@@ -90,6 +90,8 @@ type PeerInfo struct {
 	AudioCapture bool    `json:"audioCapture"`
 	AudioRender  bool    `json:"audioRender"`
 	Connected    bool    `json:"connected"`
+	Stalled      bool    `json:"stalled,omitempty"`
+	TimedOut     bool    `json:"-"`
 }
 
 type AudioMetrics struct {

@@ -2083,6 +2083,15 @@ h2 {
   color: var(--muted);
 }
 .pair-banner-text strong { color: var(--ink); font-weight: 600; }
+.recovery-banner .pair-banner-text strong {
+  max-width: min(28vw, 220px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.recovery-banner b { color: var(--amber); font-weight: 600; }
+.recovery-banner.incoming b { color: var(--green); }
+.retry-count { font-variant-numeric: tabular-nums; }
 .pair-code {
   display: inline-flex;
   align-items: center;
