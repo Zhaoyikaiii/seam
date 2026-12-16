@@ -73,6 +73,10 @@ type Observer struct {
 }
 
 type remotePeer struct {
+	micEnabled    bool
+	micShared     bool
+	micDevices    audio.MicrophoneDevices
+	micReady      uint32
 	info          PeerInfo
 	fingerprint   string
 	rect          protocol.Rect
@@ -118,6 +122,7 @@ type Node struct {
 	legacyButtons  map[uint16]struct{}
 
 	mixer           *audio.Mixer
+	mic             microphone
 	audioSeq        atomic.Uint32
 	audioCtx        context.Context
 	captureCancel   context.CancelFunc
@@ -221,6 +226,11 @@ func (n *Node) Snapshot() Snapshot {
 		info.RTTMillis = -1
 		age := time.Since(p.lastReply)
 		info.Stalled = p.pointerDeltas && !p.lastReply.IsZero() && age >= 2*heartbeatInterval
+		if p.micEnabled && !info.Stalled {
+			info.Microphone = p.micDevices.Input
+			info.MicOutput = p.micDevices.Output
+			info.MicEnabled = true
+		}
 		if !info.Stalled && p.rtt > 0 && age < 4*heartbeatInterval {
 			info.RTTMillis = float64(p.rtt) / float64(time.Millisecond)
 		}
@@ -243,6 +253,7 @@ func (n *Node) Snapshot() Snapshot {
 		ActivePointer:  n.activePointerLocked(),
 		KeyboardFocus:  n.effectiveKeyboardTargetLocked(),
 		Peers:          peers,
+		Microphone:     n.microphoneStatusLocked(),
 		Audio: AudioMetrics{
 			Active:    n.captureActive || n.renderActive,
 			Capturing: n.captureActive,
@@ -370,6 +381,8 @@ func (n *Node) DisconnectPeer(name string) {
 
 func (n *Node) DisconnectAll() {
 	n.mu.Lock()
+	run := n.mic.run
+	n.resetMicrophoneLocked()
 	cancels := make([]context.CancelFunc, 0, len(n.peers))
 	for _, p := range n.peers {
 		if p.cancel != nil {
@@ -379,6 +392,9 @@ func (n *Node) DisconnectAll() {
 	n.mu.Unlock()
 	for _, c := range cancels {
 		c()
+	}
+	if run != nil && run.mixer != nil {
+		<-run.done
 	}
 }
 
@@ -595,6 +611,7 @@ func (n *Node) applyRoutingLocked(next RoutingState, broadcast bool) RoutingStat
 	}
 
 	n.reconcileAudioLocked()
+	n.reconcileMicrophoneLocked()
 	if n.observer.OnRouting != nil {
 		n.observer.OnRouting(n.routing.Clone(), nextPtrTarget, nextKeyTarget)
 	}
@@ -683,6 +700,7 @@ func (n *Node) Serve(ctx context.Context, listener net.Listener) error {
 	n.reconcileAudioLocked()
 	n.mu.Unlock()
 	defer n.stopAudio()
+	go n.monitorMicrophones(ctx)
 
 	acceptDone := make(chan error, 1)
 	go func() {
@@ -705,6 +723,7 @@ func (n *Node) Connect(ctx context.Context, address string, tlsCfg *tls.Config, 
 	n.reconcileAudioLocked()
 	n.mu.Unlock()
 	defer n.stopAudio()
+	go n.monitorMicrophones(ctx)
 
 	dialDone := make(chan error, 1)
 	go func() {
@@ -804,6 +823,7 @@ func (n *Node) runPeerSession(parent context.Context, conn net.Conn, isServer bo
 
 	_, tracksCursor := n.device.(desktop.PointerLocator)
 	clip, sharesClipboard := n.device.(desktop.SharedClipboard)
+	_, supportsMic := n.audioEngine.(audio.MicrophoneProbe)
 	localHello := helloPayload{
 		Version:         ProtocolVersion,
 		Name:            n.localName,
@@ -814,6 +834,7 @@ func (n *Node) runPeerSession(parent context.Context, conn net.Conn, isServer bo
 		WinKeys:         n.observer.OnWinKeys != nil,
 		AudioCapture:    n.audioCaps.Capture,
 		AudioRender:     n.audioCaps.Render,
+		MicFollow:       supportsMic,
 	}
 	helloBytes, err := encodeHello(localHello)
 	if err != nil {
@@ -899,6 +920,7 @@ func (n *Node) runPeerSession(parent context.Context, conn net.Conn, isServer bo
 approved:
 
 	p := &remotePeer{
+		micEnabled: remoteFP != "" && localHello.MicFollow && remoteHello.MicFollow,
 		info: PeerInfo{
 			Name:         remoteHello.Name,
 			WinKeys:      remoteHello.OS == "darwin" && remoteHello.WinKeys,
@@ -923,6 +945,7 @@ approved:
 		return fmt.Errorf("peer %q already connected", p.info.Name)
 	}
 	n.peers[p.info.Name] = p
+	n.advertiseMicrophonesLocked(p)
 	if sharesClipboard && remoteHello.SharedClipboard {
 		p.clip = newClipboardLink()
 		p.advertiseClipboard(n.clipboard)
@@ -973,6 +996,7 @@ approved:
 			n.releaseKeyboardLocked(target)
 		}
 		delete(n.peers, p.info.Name)
+		n.dropMicrophonePeerLocked(p)
 		if n.activePointer == p.info.Name || n.pointerFocus == p.info.Name || len(n.peers) == 0 {
 			n.activePointer = ""
 		}
@@ -1310,6 +1334,9 @@ func (n *Node) readLoop(ctx context.Context, conn net.Conn, reader *protocol.Rea
 				}
 			}
 
+		case codeMicDevices, codeMicControl, codeMicReady, codeMicFrame:
+			n.receiveMicrophone(p, code, body)
+
 		case codeAudio:
 			pkt, err := audio.DecodePacket(body)
 			if err != nil {
@@ -1375,6 +1402,7 @@ func (n *Node) handleInput(e protocol.Event) desktop.Decision {
 		hasSystemMods := e.Mods&(protocol.Control|protocol.Alt) == protocol.Control|protocol.Alt ||
 			e.Mods&(protocol.Super|protocol.Alt) == protocol.Super|protocol.Alt
 		if hasSystemMods && e.Key == protocol.KeyF12 {
+			n.resetMicrophoneLocked()
 			n.leaderActive = false
 			n.leaderTokens = nil
 			d := n.reclaimAllLocked()
@@ -1558,6 +1586,7 @@ func (n *Node) executeActionLocked(b KeyBinding) desktop.Decision {
 		next.Revision++
 		n.applyRoutingLocked(next, true)
 	case ActionReclaimAll:
+		n.resetMicrophoneLocked()
 		return n.reclaimAllLocked()
 	case ActionOpenPanel:
 		if n.observer.OnPanel != nil {
@@ -1869,6 +1898,7 @@ func (n *Node) broadcastFocusLocked() {
 }
 
 func (n *Node) notifyFocusLocked() {
+	n.reconcileMicrophoneLocked()
 	if n.observer.OnRouting != nil {
 		n.observer.OnRouting(n.routing.Clone(), n.effectivePointerTargetLocked(), n.effectiveKeyboardTargetLocked())
 	}
@@ -1983,6 +2013,8 @@ func (n *Node) reconcileAudioLocked() {
 
 func (n *Node) stopAudio() {
 	n.mu.Lock()
+	run := n.mic.run
+	n.resetMicrophoneLocked()
 	n.syncMacStream(false, AudioRoute{})
 	if n.captureCancel != nil {
 		n.captureCancel()
@@ -1995,6 +2027,11 @@ func (n *Node) stopAudio() {
 		n.renderActive = false
 	}
 	n.mu.Unlock()
+	// The virtual receiver restores Windows' original default input before
+	// returning. Let it finish before the desktop process exits.
+	if run != nil && run.mixer != nil {
+		<-run.done
+	}
 	n.mixer.Clear()
 }
 

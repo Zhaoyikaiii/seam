@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"unsafe"
 
@@ -22,6 +23,7 @@ var (
 	createAggregate            func(objc.ID, *uint32) int32
 	destroyAggregate           func(uint32) int32
 	readFormat                 func(uint32, *propertyAddress, uint32, uintptr, *uint32, *audioStreamBasicDescription) int32
+	readProcessObject          func(uint32, *propertyAddress, uint32, *int32, *uint32, *uint32) int32
 	createIO                   func(uint32, uintptr, *tapStream, *uintptr) int32
 	destroyIO, startIO, stopIO func(uint32, uintptr) int32
 )
@@ -32,6 +34,7 @@ func bindTap(ca uintptr) {
 	purego.RegisterLibFunc(&createAggregate, ca, "AudioHardwareCreateAggregateDevice")
 	purego.RegisterLibFunc(&destroyAggregate, ca, "AudioHardwareDestroyAggregateDevice")
 	purego.RegisterLibFunc(&readFormat, ca, "AudioObjectGetPropertyData")
+	purego.RegisterLibFunc(&readProcessObject, ca, "AudioObjectGetPropertyData")
 	purego.RegisterLibFunc(&createIO, ca, "AudioDeviceCreateIOProcID")
 	purego.RegisterLibFunc(&destroyIO, ca, "AudioDeviceDestroyIOProcID")
 	purego.RegisterLibFunc(&startIO, ca, "AudioDeviceStart")
@@ -59,6 +62,42 @@ func tapDevice(uuid objc.ID) objc.ID {
 	return dev
 }
 
+// A global tap also intercepts output written to virtual devices. Exclude
+// this process so a muted system mix cannot silence BlackHole or feed the
+// remote microphone back through the remote speakers. CATapDescription
+// takes Core Audio object IDs, not operating system PIDs.
+func audioProcessID() (uint32, error) {
+	pid := int32(os.Getpid())
+	addr := propertyAddress{0x69643270, globalScope, 0} // id2p
+	var process uint32
+	size := uint32(unsafe.Sizeof(process))
+	status := readProcessObject(1, &addr, uint32(unsafe.Sizeof(pid)), &pid, &size, &process)
+	if status != 0 || process == 0 {
+		return 0, fmt.Errorf("Core Audio process lookup failed (%d)", status)
+	}
+	return process, nil
+}
+
+func systemTapDescription(muteLocal bool) (objc.ID, error) {
+	sel := objc.RegisterName
+	process, err := audioProcessID()
+	if err != nil {
+		return 0, err
+	}
+	number := objc.ID(objc.GetClass("NSNumber")).Send(sel("numberWithUnsignedInt:"), process)
+	excluded := objc.ID(objc.GetClass("NSArray")).Send(sel("arrayWithObject:"), number)
+	desc := objc.ID(objc.GetClass("CATapDescription")).Send(sel("alloc")).Send(sel("initStereoGlobalTapButExcludeProcesses:"), excluded)
+	if desc == 0 {
+		return 0, errors.New("无法创建 CATapDescription")
+	}
+	desc.Send(sel("setPrivate:"), true)
+	desc.Send(sel("setName:"), ns("Seam"))
+	if muteLocal {
+		desc.Send(sel("setMuteBehavior:"), 2)
+	} // CATapMutedWhenTapped
+	return desc, nil
+}
+
 func (darwinEngine) Capture(ctx context.Context, muteLocal bool, onFrame func([]byte)) error {
 	if err := loadDarwinAudio(); err != nil {
 		return err
@@ -71,17 +110,11 @@ func (darwinEngine) Capture(ctx context.Context, muteLocal bool, onFrame func([]
 	sel := objc.RegisterName
 	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(sel("new"))
 	defer pool.Send(sel("drain"))
-	empty := objc.ID(objc.GetClass("NSArray")).Send(sel("array"))
-	desc := objc.ID(objc.GetClass("CATapDescription")).Send(sel("alloc")).Send(sel("initStereoGlobalTapButExcludeProcesses:"), empty)
-	if desc == 0 {
-		return errors.New("无法创建 CATapDescription")
+	desc, err := systemTapDescription(muteLocal)
+	if err != nil {
+		return err
 	}
 	defer desc.Send(sel("release"))
-	desc.Send(sel("setPrivate:"), true)
-	desc.Send(sel("setName:"), ns("Seam"))
-	if muteLocal {
-		desc.Send(sel("setMuteBehavior:"), 2)
-	} // CATapMutedWhenTapped
 	var tap, device uint32
 	if s := createTap(desc, &tap); s != 0 {
 		return fmt.Errorf("AudioHardwareCreateProcessTap (%d)，请检查系统音频录制权限", s)

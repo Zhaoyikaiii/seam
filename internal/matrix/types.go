@@ -82,6 +82,9 @@ type LayoutPreset struct {
 }
 
 type PeerInfo struct {
+	Microphone   string  `json:"microphone"`
+	MicOutput    string  `json:"micOutput"`
+	MicEnabled   bool    `json:"micEnabled"`
 	WinKeys      bool    `json:"winKeys"`
 	Name         string  `json:"name"`
 	RTTMillis    float64 `json:"rttMs"`
@@ -113,6 +116,7 @@ type Snapshot struct {
 	KeyboardFocus  string              `json:"keyboardFocus"`
 	Peers          map[string]PeerInfo `json:"peers"`
 	Audio          AudioMetrics        `json:"audio"`
+	Microphone     MicrophoneStatus    `json:"microphone"`
 	Leader         LeaderState         `json:"leader"`
 }
 

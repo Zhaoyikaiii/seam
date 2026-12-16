@@ -17,13 +17,13 @@ import (
 )
 
 var (
-	winmm                 = syscall.NewLazyDLL("winmm.dll")
-	waveOutOpen           = winmm.NewProc("waveOutOpen")
-	waveOutClose          = winmm.NewProc("waveOutClose")
-	waveOutReset          = winmm.NewProc("waveOutReset")
-	waveOutPrepareHeader  = winmm.NewProc("waveOutPrepareHeader")
+	winmm                  = syscall.NewLazyDLL("winmm.dll")
+	waveOutOpen            = winmm.NewProc("waveOutOpen")
+	waveOutClose           = winmm.NewProc("waveOutClose")
+	waveOutReset           = winmm.NewProc("waveOutReset")
+	waveOutPrepareHeader   = winmm.NewProc("waveOutPrepareHeader")
 	waveOutUnprepareHeader = winmm.NewProc("waveOutUnprepareHeader")
-	waveOutWrite          = winmm.NewProc("waveOutWrite")
+	waveOutWrite           = winmm.NewProc("waveOutWrite")
 
 	ole32            = syscall.NewLazyDLL("ole32.dll")
 	coInitializeEx   = ole32.NewProc("CoInitializeEx")
@@ -95,6 +95,10 @@ func Probe() Capabilities {
 
 // Render plays mixed 48kHz stereo s16le frames via Windows waveOut (mixes cleanly with local Windows audio).
 func (winEngine) Render(ctx context.Context, mixer *Mixer) error {
+	return renderWave(ctx, mixer, ^uintptr(0), nil) // WAVE_MAPPER
+}
+
+func renderWave(ctx context.Context, mixer *Mixer, device uintptr, cableReady func()) (err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -109,21 +113,33 @@ func (winEngine) Render(ctx context.Context, mixer *Mixer) error {
 	var handle uintptr
 	ret, _, _ := waveOutOpen.Call(
 		uintptr(unsafe.Pointer(&handle)),
-		^uintptr(0), // WAVE_MAPPER
+		device,
 		uintptr(unsafe.Pointer(&wfx)),
 		0, 0, 0,
 	)
 	if ret != 0 {
 		return fmt.Errorf("waveOutOpen failed (code %d)", ret)
 	}
-	defer func() {
-		waveOutReset.Call(handle)
-		waveOutClose.Call(handle)
-	}()
+	defer waveOutClose.Call(handle)
+	// Device IDs can be reassigned between enumeration and open.
+	if cableReady != nil && !isCableDevice(handle) {
+		return ErrCableMissing
+	}
 
 	const numBufs = 4
 	var bufs [numBufs][FrameBytes]byte
 	var hdrs [numBufs]waveHdr
+	var pin runtime.Pinner
+	pin.Pin(&bufs)
+	pin.Pin(&hdrs)
+	defer pin.Unpin()
+	prepared := 0
+	defer func() {
+		waveOutReset.Call(handle)
+		for i := range prepared {
+			waveOutUnprepareHeader.Call(handle, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+		}
+	}()
 	for i := range numBufs {
 		hdrs[i] = waveHdr{
 			Data:         uintptr(unsafe.Pointer(&bufs[i][0])),
@@ -132,24 +148,34 @@ func (winEngine) Render(ctx context.Context, mixer *Mixer) error {
 		if r, _, _ := waveOutPrepareHeader.Call(handle, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i])); r != 0 {
 			return fmt.Errorf("waveOutPrepareHeader failed (code %d)", r)
 		}
+		prepared++
 		// Mark initially done so the loop fills them cleanly.
 		hdrs[i].Flags |= 0x00000001 // WHDR_DONE
 	}
-	defer func() {
-		waveOutReset.Call(handle)
-		for i := range numBufs {
-			waveOutUnprepareHeader.Call(handle, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
-		}
-	}()
+	if cableReady != nil {
+		cableReady()
+	}
 
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
+	var lastMic time.Time
+	defer func() {
+		if !lastMic.IsZero() {
+			err = errors.Join(err, RestoreAudioDefaults())
+		}
+	}()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case now := <-ticker.C:
+			if !lastMic.IsZero() && now.Sub(lastMic) > time.Second {
+				if err := RestoreAudioDefaults(); err != nil {
+					return err
+				}
+				lastMic = time.Time{}
+			}
 			for i := range numBufs {
 				if hdrs[i].Flags&0x00000001 == 0 {
 					continue
@@ -158,7 +184,21 @@ func (winEngine) Render(ctx context.Context, mixer *Mixer) error {
 					continue
 				}
 				hdrs[i].Flags &^= 0x00000001
-				_, _, _ = waveOutWrite.Call(handle, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+				if r, _, _ := waveOutWrite.Call(handle, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i])); r != 0 {
+					return fmt.Errorf("waveOutWrite failed (code %d)", r)
+				}
+				if cableReady != nil {
+					if lastMic.IsZero() {
+						if ctx.Err() != nil {
+							return nil
+						}
+						lastMic = now
+						if err := useCableInput(); err != nil {
+							return err
+						}
+					}
+					lastMic = now
+				}
 			}
 		}
 	}

@@ -156,6 +156,31 @@ Download from [GitHub Releases](https://github.com/Zhaoyikaiii/seam/releases/lat
 
 </details>
 
+### Share a microphone across screens
+
+Pair two computers running this version of Seam. Search for **microphone** in the command palette and choose **Use the microphone on …**. Only connected computers with a detected input appear as sources. Selecting another computer's microphone asks for confirmation on that computer. Allow microphone access if the OS prompts.
+
+The microphone follows the screen with the pointer. Keep the pointer on the receiving screen while dictating. The meter beside the source name shows the signal in the shared stream. A flat meter during speech is a reason to check the selected input and its mute switch. Switching back to the source pauses forwarding. **Stop sharing the microphone**, emergency reclaim, changing the source input or disconnecting ends the session. Sharing is off at launch and independent of speaker routing.
+
+- **Receiving on Windows**. Search for **VB-CABLE** to run the bundled installer, or run `.\Seam.exe --install-vb-cable` in the app directory. Approve setup and choose when to restart. Seam saves the Windows playback and recording defaults before setup. During reception it switches only the default recording input to **CABLE Output** and restores the previous input when reception stops or Seam quits. It respects subsequent manual changes. In apps that ignore Windows defaults, choose **CABLE Output** directly.
+- **Receiving on Mac**. Search for **BlackHole** to download and open the signed [BlackHole 2ch](https://existential.audio/blackhole/) installer. After installation, choose **BlackHole 2ch** as the input in your calling app. No virtual driver is required to send.
+
+The Windows desktop app includes the unmodified standard [VB-CABLE package from VB-Audio](https://www.vb-cable.com/). VB-CABLE is donationware. Contributions are welcome. See [licensing and donations](https://vb-audio.com/Services/licensing.htm) and the [package notice](internal/vbcable/NOTICE.md). Seam checks the archive and installer signature before requesting administrator approval. If the driver is already registered, the command skips installation.
+
+<details>
+<summary>中文介绍 · 跨屏使用麦克风</summary>
+
+两台电脑运行新版 Seam 并配对。在命令面板搜索「麦克风」，选择「使用某台电脑的麦克风」。只列出已连接且检测到输入设备的电脑。在另一端发起时，需要在麦克风所在电脑确认一次。系统提示时允许麦克风权限。
+
+麦克风自动跟随指针所在的屏幕。听写时把指针留在接收端，回到来源电脑时会暂停转发。来源名称旁的电平条显示传输中的音量。如果说话时电平条不动，检查来源设备名称和麦克风的静音开关。选择「停止共享麦克风」、紧急收回、更换来源输入设备或断开连接都会结束共享。启动时默认不共享，扬声器路由单独设置。
+
+- **Windows 接收**。搜索「安装麦克风」或「VB-CABLE」打开内置安装程序，也可在安装目录运行 `.\Seam.exe --install-vb-cable`。确认管理员权限后选择重启时间。Seam 在安装前记下默认播放和录音设备。实际接收时只将默认录音输入临时切到 **CABLE Output**，停止接收或退出时恢复之前的输入，保留中途手动做出的更改。没有跟随系统默认值的应用可单独选择 **CABLE Output**。
+- **Mac 接收**。搜索「BlackHole」下载并打开已签名的 [BlackHole 2ch](https://existential.audio/blackhole/) 安装程序，安装后在通话应用中选用 **BlackHole 2ch**。只发送麦克风的电脑无需安装虚拟声卡。
+
+Windows 版内置 [VB-Audio 官方 VB-CABLE](https://www.vb-cable.com/) 标准版原包。VB-CABLE 是捐赠软件，欢迎[捐赠支持或购买许可](https://vb-audio.com/Services/licensing.htm)。Seam 会校验安装包和安装程序签名，检测到已注册的驱动时跳过安装。
+
+</details>
+
 ### Leader Key Sequences & Custom Commands
 - Configure any **Leader key** (defaults to `Ctrl + Alt + L` on Windows / Linux and `⌘ + ⌥ + L` on macOS, customizable via the built-in key recorder) and timeout.
 - Bind arbitrary multi-key Leader sequences (e.g. `Leader m r`, `Leader a l`, `Leader a t`) or direct global hotkeys to routing actions, saved profiles, or screen layouts.

@@ -50,6 +50,9 @@ export interface DesktopappRecord {
 }
 
 export interface DeviceStatus {
+  microphone: string;
+  micOutput: string;
+  micEnabled: boolean;
   winKeys: boolean;
   os: string;
   rttMs: number;
@@ -140,6 +143,18 @@ export interface LinkRecovery {
 export interface MacShortcuts {
   enabled: boolean;
   winTap: string;
+}
+
+export interface MicrophoneStatus {
+  input: string;
+  output: string;
+  source: string;
+  target: string;
+  request: string;
+  pending: boolean;
+  active: boolean;
+  level: number;
+  error: string;
 }
 
 export interface OutgoingPair {
@@ -242,6 +257,7 @@ export interface Status {
   layout: Layout;
   activeLayoutId: string;
   audio: AudioMetrics;
+  microphone: MicrophoneStatus;
   leader: LeaderState;
   update: State;
   records: DesktopappRecord[];
@@ -280,6 +296,8 @@ export const Controller = {
   dismissRecovery: bind<[string], void>("Controller.DismissRecovery", (name: string) => [name]),
   /** ForgetTrusted removes a previously paired device from the trusted list. */
   forgetTrusted: bind<[string], void>("Controller.ForgetTrusted", (fingerprint: string) => [fingerprint]),
+  /** InstallCable opens the local virtual audio driver installer. */
+  installCable: bind<[string], void>("Controller.InstallCable", (lang: string) => [lang]),
   /** InstallUpdateTag pulls and verifies the release archive for tag (or latest if empty). */
   installUpdateTag: bind<[string], State>("Controller.InstallUpdateTag", (tag: string) => [tag]),
   /** OpenReleasePage opens the GitHub Release page for tag (or latest) in the default browser. */
@@ -292,6 +310,7 @@ export const Controller = {
   rejectPair: bind<[string], void>("Controller.RejectPair", (id: string) => [id]),
   /** ResetKeymap restores the streamlined default pointer/audio Leader bindings. */
   resetKeymap: bind<[], Keymap>("Controller.ResetKeymap", () => []),
+  respondMicrophone: bind<[string, boolean], void>("Controller.RespondMicrophone", (peer: string, allow: boolean) => [peer, allow]),
   /** RestartToUpdate completes a staged update and relaunches the desktop app. */
   restartToUpdate: bind<[], void>("Controller.RestartToUpdate", () => []),
   /** RunBinding executes any configured command binding by ID (works live or offline). */
@@ -303,6 +322,8 @@ export const Controller = {
   saveLayoutPresets: bind<[LayoutPreset[]], void>("Controller.SaveLayoutPresets", (presets: LayoutPreset[]) => [presets]),
   /** SavePresets persists custom presets and updates the active node immediately. */
   savePresets: bind<[Preset[]], void>("Controller.SavePresets", (presets: Preset[]) => [presets]),
+  /** SetMicrophone selects a live source for this connection. Empty stops sharing. */
+  setMicrophone: bind<[string], void>("Controller.SetMicrophone", (source: string) => [source]),
   /** SetRouting switches pointer, keyboard, or audio routing live (even while connected). */
   setRouting: bind<[RoutingState], RoutingState>("Controller.SetRouting", (next: RoutingState) => [next]),
   status: bind<[], Status>("Controller.Status", () => []),

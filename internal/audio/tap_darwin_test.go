@@ -6,9 +6,44 @@ import (
 	"context"
 	"encoding/binary"
 	"os"
+	"runtime"
 	"testing"
 	"time"
+
+	"github.com/ebitengine/purego/objc"
 )
+
+// No capture required. Inspect the native description, including its mute
+// policy and the process object that will be excluded from the mix.
+func TestSystemTapExcludesMicrophoneOutput(t *testing.T) {
+	if loadDarwinAudio() != nil || !hasProcessTap {
+		t.Skip("process taps unavailable")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	sel := objc.RegisterName
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(sel("new"))
+	defer pool.Send(sel("drain"))
+	for _, mute := range []bool{false, true} {
+		desc, err := systemTapDescription(mute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer desc.Send(sel("release"))
+		id, err := audioProcessID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		excluded := desc.Send(sel("processes"))
+		if desc.Send(sel("isExclusive")) == 0 || excluded.Send(sel("count")) != 1 ||
+			uint32(excluded.Send(sel("firstObject")).Send(sel("unsignedIntValue"))) != id {
+			t.Fatal("global tap would intercept Seam's own virtual microphone output")
+		}
+		if (desc.Send(sel("isMuted")) == 2) != mute {
+			t.Fatal("unexpected mute policy")
+		}
+	}
+}
 
 func TestTapStream(t *testing.T) {
 	for _, tc := range []struct {

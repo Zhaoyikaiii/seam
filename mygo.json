@@ -12,11 +12,13 @@
   "devUrl": "http://127.0.0.1:5184",
   "devCommand": "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5184 --strictPort",
   "macos": {
+    "entitlements": "cmd/seam/entitlements.plist",
     "infoPlist": {
       "LSUIElement": true,
       "CFBundleDevelopmentRegion": "en",
       "CFBundleLocalizations": ["en", "zh-CN"],
       "NSAudioCaptureUsageDescription": "Seam streams system audio to the paired device selected in audio routing.",
+      "NSMicrophoneUsageDescription": "Seam sends your Mac’s microphone to the paired Windows PC you select while microphone sharing is active.",
       "NSLocalNetworkUsageDescription": "Seam discovers and connects to your other computers on the local network."
     }
   }

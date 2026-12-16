@@ -8,11 +8,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"seam/internal/audio"
 	"seam/internal/desktopapp"
 	"seam/internal/updater"
+	"seam/internal/vbcable"
 
 	"github.com/egoist/mygo"
 )
@@ -28,8 +30,18 @@ func resolveAppVersion() string {
 
 func main() {
 	profile := flag.String("profile", "", "use a separate Seam settings directory")
+	installCable := flag.Bool("install-vb-cable", false, "install the bundled Windows VB-CABLE driver and offer to restart Windows")
 	checkAudio := flag.Bool("check-audio", false, "check system audio levels for 10 seconds without sharing input or sending audio")
 	flag.Parse()
+	if *installCable {
+		if runtime.GOOS != "windows" {
+			log.Fatal("--install-vb-cable requires Windows")
+		}
+		if err := vbcable.Run(""); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *checkAudio {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -61,6 +73,9 @@ func run(profile string) error {
 			return nil
 		}
 		updater.CleanLeftovers()
+		if err := audio.RestoreAudioDefaults(); err != nil {
+			log.Printf("restore Windows audio defaults: %v", err)
+		}
 		mygo.App.OnSecondInstance(func([]string, string) { panel.show() })
 		data, err := os.UserConfigDir()
 		if err != nil {

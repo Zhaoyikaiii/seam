@@ -16,6 +16,7 @@ export type Command = {
   preview?: React.ReactNode;
   run: () => void;
   searchOnly?: boolean;
+  aliases?: string[];
 };
 
 export function Keys({ items }: { items: string[] }) {
@@ -52,6 +53,7 @@ export function CommandPalette({ commands, status, shortcut, panelShortcut, mac,
   const results = useRef<HTMLDivElement>(null);
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = words.length ? commands.filter((entry) =>
+    entry.aliases?.includes(words.join("")) ||
     words.every((word) => `${entry.section ?? ""} ${entry.title} ${entry.hint} ${entry.keywords}`.toLocaleLowerCase().includes(word))
   ) : commands.filter((entry) => !entry.searchOnly);
   const selected = shown.length ? Math.min(cursor, shown.length - 1) : -1;

@@ -28,6 +28,10 @@ const (
 	codePointer      = "MPTR"
 	codeKeyboard     = "MKEY"
 	codeAudio        = "MAUD"
+	codeMicReady     = "MMRD"
+	codeMicFrame     = "MMIC"
+	codeMicDevices   = "MMDV"
+	codeMicControl   = "MMCT"
 	codeClipboard    = "MCLP"
 	codeClipState    = "MCST"
 	codeClipChunk    = "MCCK"
@@ -48,6 +52,7 @@ type helloPayload struct {
 	WinKeys         bool          `json:"winKeys,omitempty"`
 	AudioCapture    bool          `json:"audioCapture"`
 	AudioRender     bool          `json:"audioRender"`
+	MicFollow       bool          `json:"micFollow,omitempty"`
 }
 
 func encodeHello(h helloPayload) ([]byte, error) {
@@ -130,6 +135,7 @@ type peerQueue struct {
 	ctrl   []wireMsg
 	input  []wireMsg
 	audio  []wireMsg
+	mic    []wireMsg
 	clip   *clipboardTransfer
 	ready  chan struct{}
 }
@@ -170,18 +176,36 @@ func (q *peerQueue) pushInput(code string, body []byte) bool {
 }
 
 func (q *peerQueue) pushAudio(pkt audio.Packet) {
-	body := audio.EncodePacket(nil, pkt)
+	q.pushPCM(wireMsg{code: codeAudio, body: audio.EncodePacket(nil, pkt)})
+}
+
+func (q *peerQueue) pushPCM(msg wireMsg) {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
 		return
 	}
 	const maxAudioQueued = 8
-	if len(q.audio) >= maxAudioQueued {
-		copy(q.audio, q.audio[1:])
-		q.audio[len(q.audio)-1] = wireMsg{code: codeAudio, body: body}
+	stream := &q.audio
+	if msg.code == codeMicFrame {
+		stream = &q.mic
+	}
+	if len(*stream) >= maxAudioQueued {
+		copy(*stream, (*stream)[1:])
+		(*stream)[len(*stream)-1] = msg
 	} else {
-		q.audio = append(q.audio, wireMsg{code: codeAudio, body: body})
+		*stream = append(*stream, msg)
+	}
+	q.mu.Unlock()
+	q.signal()
+}
+
+// Stop markers take priority over speech still waiting in the queue.
+func (q *peerQueue) stopMicrophone(id uint32) {
+	q.mu.Lock()
+	q.mic = nil
+	if !q.closed {
+		q.ctrl = append(q.ctrl, wireMsg{code: codeMicFrame, body: protocol.BE.AppendUint32(nil, id)})
 	}
 	q.mu.Unlock()
 	q.signal()
@@ -202,6 +226,7 @@ func (q *peerQueue) popBatch(maxItems int) ([]wireMsg, bool) {
 	}
 	take(&q.ctrl)
 	take(&q.input)
+	take(&q.mic)
 	take(&q.audio)
 	// Recheck input between chunks, even for a multi-megabyte screenshot.
 	if q.clip != nil && len(out) < maxItems {

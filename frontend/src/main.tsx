@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CircleAlert, CircleCheck, Clipboard,
   Command as CommandIcon, Download, Globe, Keyboard, Laptop, LayoutGrid, Link2, ListChecks, LogOut,
-  Monitor, MousePointer2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Save,
+  Mic, MicOff, Monitor, MousePointer2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Save,
   Sliders, Sparkles, Trash2, Unplug, Volume2, X,
 } from "lucide-react";
 import "./styles.css";
@@ -58,6 +58,7 @@ function App() {
   const [workspace, setWorkspace] = useState<Workspace>();
   const [draft, setDraft] = useState<Config>();
   const [status, setStatus] = useState<Status>();
+  const [cableSetupOpen, setCableSetupOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("commands");
   const [opened, setOpened] = useState(0);
   const [visible, setVisible] = useState(true);
@@ -296,6 +297,37 @@ function App() {
       await Controller.forgetTrusted(fp);
       await syncWorkspace();
       notify(t("toast.forgotten"));
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function installCable() {
+    if (cableSetupOpen) return;
+    setCableSetupOpen(true);
+    try {
+      await Controller.installCable(lang);
+      setStatus(await Controller.status());
+    } catch (error) {
+      notify(errorText(error), true);
+    } finally {
+      setCableSetupOpen(false);
+    }
+  }
+
+  async function updateMicrophone(source: string) {
+    try {
+      await Controller.setMicrophone(source);
+      setStatus(await Controller.status());
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+  }
+
+  async function answerMicrophone(peer: string, allow: boolean) {
+    try {
+      await Controller.respondMicrophone(peer, allow);
+      setStatus(await Controller.status());
     } catch (error) {
       notify(errorText(error), true);
     }
@@ -636,6 +668,21 @@ function App() {
   const interrupted = recovery && recovery.state !== "restored";
   const needsPermission = status.phase === "permission";
   const showWarning = needsPermission || (interrupted && (recovery.state === "stalled" || !connections));
+  const mic = status.microphone;
+  const micPeers = Object.entries(status.peers ?? {}).filter(([, device]) => device.micEnabled);
+  const micDevices = new Map(micPeers);
+  if (micPeers.length) micDevices.set(localName, status.local);
+  const driverHint = (name: string) => t("mic.needsDriver", {
+    name, driver: micDevices.get(name)?.os === "darwin" ? "BlackHole 2ch" : "VB-CABLE",
+  });
+  const micHint = mic.pending ? t("mic.pending", { name: mic.source })
+    : mic.error === "cable" ? driverHint(mic.target)
+    : mic.error === "permission" ? t("mic.permission", { name: mic.source })
+    : mic.error === "output" ? t("mic.outputError", { name: mic.target })
+    : mic.error ? t("mic.inputError", { name: mic.source })
+    : mic.source === mic.target ? t("mic.local", { name: mic.source })
+    : mic.active && !mic.level ? t("mic.silent", { name: mic.source })
+    : t(mic.active ? "mic.live" : "mic.start", { name: mic.target });
   const summary = (
     <span className={`status-pill ${showWarning ? "pending" : connections > 0 ? "success" : outgoing ? "pending" : ""}`}>
       <i />
@@ -647,6 +694,14 @@ function App() {
             ? t("status.foundCount", { n: discovered.length })
             : t("status.lanReady")}
       {!showWarning && connections === 1 && <Latency ms={Object.values(status.peers)[0].rttMs} />}
+      {mic.source && (
+        <span className="pointer-now" title={micHint}>
+          <Mic size={13} /> <span>{mic.source}{mic.error ? " !" : mic.pending ? " …" : ""}</span>
+          {mic.active && <span className="audio-meter" aria-label={micHint}>
+            <i style={{ width: `${Math.min(100, mic.level * 300)}%` }} />
+          </span>}
+        </span>
+      )}
       {!showWarning && connections > 0 && activeName && (
         <span className="pointer-now" title={t("matrix.ptrSourceNow", { name: status.activePointer })}>
           <MousePointer2 size={12} /> <span>{t("matrix.ptrSourceNow", { name: activeName })}</span>
@@ -794,6 +849,59 @@ function App() {
       },
     }));
 
+  const micCommands: Command[] = [];
+  for (const [name, device] of micDevices) {
+    if (!device.microphone) continue;
+    const selected = mic.source === name;
+    const target = status.focus || localName;
+    const needsDriver = target !== name && !micDevices.get(target)?.micOutput;
+    const hint = selected ? micHint : needsDriver ? driverHint(target) : t("mic.follow");
+    const input = device.microphone.replace(/^(?:麦克风|Microphone) \((.+)\)$/i, "$1").replace(/^(麦克风阵列|Microphone Array) \(.+$/i, "$1");
+    micCommands.push({
+      id: `microphone-${name}`,
+      section: t("mic.title"),
+      title: t("mic.use", { name }),
+      hint: `${input} · ${hint}`,
+      keywords: `mic microphone input 麦克风 话筒 语音 输入 跟随 active ${device.microphone} ${device.os}`,
+      icon: Mic,
+      active: selected && !mic.error && !mic.pending,
+      tone: (selected && mic.error) || needsDriver ? "amber" : selected ? "green" : "neutral",
+      run: () => {
+        if (!selected || mic.error) {
+          void updateMicrophone(name);
+        }
+      },
+    });
+  }
+  if (mic.source) {
+    micCommands.push({
+      id: "microphone-stop-sharing",
+      section: t("mic.title"),
+      title: t("mic.stop"),
+      hint: t("mic.stopHint"),
+      keywords: "mic microphone off 关闭 停用 麦克风",
+      icon: MicOff,
+      run: () => void updateMicrophone(""),
+    });
+  }
+
+  const setupCommands: Command[] = [];
+  if (mac || status.localOs === "windows") {
+    const installed = Boolean(mic.output);
+    setupCommands.push({
+      id: mac ? "install-blackhole" : "install-vb-cable",
+      aliases: ["安装麦克风", "安装麦克风驱动", "安装虚拟麦克风", "installmicrophone"],
+      section: t("palette.section.setup"),
+      title: t(mac ? "mic.installMac" : "mic.install"),
+      hint: t(cableSetupOpen ? "mic.setupOpen" : installed ? "mic.installed" : mac ? "mic.macHint" : "mic.installHint"),
+      keywords: `install virtual audio driver 安装声卡 安装虚拟声卡 安装驱动 ${mac ? "blackhole" : "vb-cable vbcable restart reboot 重启"}`,
+      icon: Mic,
+      tone: installed ? "green" : "amber",
+      searchOnly: installed || (mac && !micPeers.some(([, device]) => device.microphone)),
+      run: () => void installCable(),
+    });
+  }
+
   const workspaceCommands: Command[] = [
     ...winKeysCommands,
     {
@@ -936,6 +1044,8 @@ function App() {
   const commands: Command[] = [
     ...nearbyCommands,
     ...pinnedCommands,
+    ...micCommands,
+    ...setupCommands,
     ...layoutCommands,
     ...presetCommands,
     ...extraBindingCommands,
@@ -985,6 +1095,19 @@ function App() {
                 <button type="button" className="icon-button" aria-label={t("recovery.dismiss")} onClick={() => void Controller.dismissRecovery(recovery.name)}><X size={14} /></button>
               </>
             )}
+          </div>
+        </div>
+      )}
+      {mic.request && (
+        <div className="pair-banner incoming" role="alertdialog" aria-label={t("mic.title")}>
+          <span className="pair-banner-icon"><Mic size={14} /></span>
+          <div className="pair-banner-text">
+            <strong>{mic.request}</strong>
+            <span>{t("mic.request")}</span>
+          </div>
+          <div className="pair-banner-actions">
+            <button type="button" className="button secondary compact" onClick={() => void answerMicrophone(mic.request, false)}>{t("pair.reject")}</button>
+            <button type="button" className="button primary compact" onClick={() => void answerMicrophone(mic.request, true)}>{t("pair.accept")}</button>
           </div>
         </div>
       )}

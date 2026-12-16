@@ -25,11 +25,15 @@ import (
 	"seam/internal/share"
 	"seam/internal/transport"
 	"seam/internal/updater"
+	"seam/internal/vbcable"
 
 	"github.com/egoist/mygo"
 )
 
 type DeviceStatus struct {
+	Microphone   string  `json:"microphone"`
+	MicOutput    string  `json:"micOutput"`
+	MicEnabled   bool    `json:"micEnabled"`
 	WinKeys      bool    `json:"winKeys"`
 	OS           string  `json:"os"`
 	RTTMillis    float64 `json:"rttMs"`
@@ -96,6 +100,7 @@ type Status struct {
 	Layout         share.Layout            `json:"layout"`
 	ActiveLayoutID string                  `json:"activeLayoutId"`
 	Audio          matrix.AudioMetrics     `json:"audio"`
+	Microphone     matrix.MicrophoneStatus `json:"microphone"`
 	Leader         matrix.LeaderState      `json:"leader"`
 	Update         updater.State           `json:"update"`
 	Records        []Record                `json:"records"`
@@ -459,6 +464,10 @@ func (c *Controller) Status() Status {
 		status.Layout = snap.Layout
 		status.ActiveLayoutID = snap.ActiveLayoutID
 		status.Audio = snap.Audio
+		status.Microphone = snap.Microphone
+		status.Local.Microphone = snap.Microphone.Input
+		status.Local.MicOutput = snap.Microphone.Output
+		status.Local.MicEnabled = true
 		status.Leader = snap.Leader
 		peers := make(map[string]DeviceStatus, len(snap.Peers))
 		for name, p := range snap.Peers {
@@ -467,6 +476,9 @@ func (c *Controller) Status() Status {
 			}
 			connectedNames[name] = true
 			peers[name] = DeviceStatus{
+				Microphone:   p.Microphone,
+				MicOutput:    p.MicOutput,
+				MicEnabled:   p.MicEnabled,
 				WinKeys:      p.WinKeys,
 				OS:           p.OS,
 				RTTMillis:    p.RTTMillis,
@@ -866,6 +878,32 @@ func (c *Controller) ApplyLayoutPreset(id string) (share.Layout, error) {
 		node.UpdateLayoutWithID(found.Layout, found.ID)
 	}
 	return matrix.CloneLayout(found.Layout), nil
+}
+
+// InstallCable opens the local virtual audio driver installer.
+func (c *Controller) InstallCable(lang string) error {
+	return vbcable.Run(lang)
+}
+
+// SetMicrophone selects a live source for this connection. Empty stops sharing.
+func (c *Controller) SetMicrophone(source string) error {
+	c.mu.Lock()
+	node := c.node
+	c.mu.Unlock()
+	if node == nil {
+		return errors.New("设备尚未连接")
+	}
+	return node.SetMicrophone(source)
+}
+
+func (c *Controller) RespondMicrophone(peer string, allow bool) error {
+	c.mu.Lock()
+	node := c.node
+	c.mu.Unlock()
+	if node == nil {
+		return errors.New("未连接")
+	}
+	return node.RespondMicrophone(peer, allow)
 }
 
 // SetRouting switches pointer, keyboard, or audio routing live (even while connected).

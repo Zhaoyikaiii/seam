@@ -162,7 +162,7 @@ svg { flex-shrink: 0; }
   font-weight: 500;
   white-space: nowrap;
 }
-.status-pill i, .unsaved i {
+.status-pill > i, .unsaved i {
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -173,7 +173,7 @@ svg { flex-shrink: 0; }
   border-color: var(--green-line);
   color: #7ee7b2;
 }
-.status-pill.success i { background: var(--green); }
+.status-pill.success > i { background: var(--green); }
 .link-rtt {
   font-variant-numeric: tabular-nums;
   font-size: 10.5px;
@@ -205,7 +205,7 @@ svg { flex-shrink: 0; }
   border-color: var(--amber-line);
   color: #f7c772;
 }
-.status-pill.pending i, .unsaved i { background: var(--amber); }
+.status-pill.pending > i, .unsaved i { background: var(--amber); }
 
 /* Keycaps (Raycast flat style) */
 .keys {

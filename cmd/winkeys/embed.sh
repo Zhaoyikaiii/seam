@@ -22,5 +22,5 @@ if [[ -d "$app/Contents/Helpers/WinKeys.app" ]]; then
     # A local incremental build might still contain the previous nested app.
     mv "$app/Contents/Helpers/WinKeys.app" "$(mktemp -d)/WinKeys.app"
 fi
-codesign --force --sign "${SIGN_ID:--}" "$app"
+codesign --force --sign "${SIGN_ID:--}" --entitlements ../seam/entitlements.plist "$app"
 codesign --verify --deep --strict "$app"
